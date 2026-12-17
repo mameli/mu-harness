@@ -2,6 +2,7 @@ use crate::auth::AuthStore;
 use crate::config::Config;
 use crate::error::CoreError;
 use crate::oauth_codex::resolve_codex_endpoint;
+use crate::oauth_copilot::resolve_copilot_endpoint;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -74,7 +75,14 @@ pub async fn list_models(
     }
 
     if include("copilot") && auth.providers.contains_key("copilot") {
-        out.extend(static_copilot_models());
+        let fetched = match resolve_copilot_endpoint().await {
+            Ok(ep) => fetch_copilot_models(&client, &ep).await.ok(),
+            Err(_) => None,
+        };
+        match fetched {
+            Some(models) if !models.is_empty() => out.extend(models),
+            _ => out.extend(static_copilot_models()),
+        }
     }
 
     if include("openrouter") {
@@ -175,6 +183,47 @@ async fn fetch_codex_models(
         for item in arr {
             if let Some(slug) = item.get("slug").and_then(Value::as_str) {
                 models.push(ModelInfo::new("codex", slug));
+            }
+        }
+    }
+    Ok(models)
+}
+
+async fn fetch_copilot_models(
+    client: &reqwest::Client,
+    ep: &crate::provider::EndpointConfig,
+) -> Result<Vec<ModelInfo>, CoreError> {
+    let url = format!("{}/models", ep.base_url.trim_end_matches('/'));
+    let mut req = client.get(&url);
+    if let Some(token) = &ep.bearer_token {
+        req = req.bearer_auth(token);
+    }
+    for (k, v) in &ep.extra_headers {
+        req = req.header(k, v);
+    }
+    let resp = req
+        .send()
+        .await
+        .map_err(|e| CoreError::Network(e.to_string()))?;
+    if !resp.status().is_success() {
+        return Err(CoreError::Provider(format!("HTTP {}", resp.status())));
+    }
+    let val: Value = resp
+        .json()
+        .await
+        .map_err(|e| CoreError::Provider(e.to_string()))?;
+    let mut models = Vec::new();
+    if let Some(arr) = val.get("data").and_then(Value::as_array) {
+        for item in arr {
+            let is_chat = item
+                .get("capabilities")
+                .and_then(|c| c.get("type"))
+                .and_then(Value::as_str)
+                .is_none_or(|t| t == "chat");
+            if is_chat
+                && let Some(id) = item.get("id").and_then(Value::as_str)
+            {
+                models.push(ModelInfo::new("copilot", id));
             }
         }
     }
