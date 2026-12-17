@@ -333,6 +333,14 @@ pub async fn resolve_codex_endpoint() -> Result<EndpointConfig, CoreError> {
 fn build_codex_endpoint(access_token: String, account_id: Option<String>) -> EndpointConfig {
     let mut extra_headers = vec![
         ("originator".to_string(), "codex_cli_rs".to_string()),
+        (
+            "User-Agent".to_string(),
+            format!(
+                "codex_cli_rs/0.177.4 ({}; {})",
+                std::env::consts::OS,
+                std::env::consts::ARCH
+            ),
+        ),
         ("OpenAI-Beta".to_string(), "responses=experimental".to_string()),
     ];
     if let Some(aid) = account_id {

@@ -1,6 +1,7 @@
 use crate::auth::AuthStore;
 use crate::config::Config;
 use crate::error::CoreError;
+use crate::oauth_codex::resolve_codex_endpoint;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -62,7 +63,14 @@ pub async fn list_models(
     let include = |name: &str| provider_filter.is_none_or(|f| f == name);
 
     if include("codex") && auth.providers.contains_key("codex") {
-        out.extend(static_codex_models());
+        let fetched = match resolve_codex_endpoint().await {
+            Ok(ep) => fetch_codex_models(&client, &ep).await.ok(),
+            Err(_) => None,
+        };
+        match fetched {
+            Some(models) if !models.is_empty() => out.extend(models),
+            _ => out.extend(static_codex_models()),
+        }
     }
 
     if include("copilot") && auth.providers.contains_key("copilot") {
@@ -130,6 +138,43 @@ async fn fetch_openai_models(
         for item in arr {
             if let Some(id) = item.get("id").and_then(Value::as_str) {
                 models.push(ModelInfo::new(provider, id));
+            }
+        }
+    }
+    Ok(models)
+}
+
+async fn fetch_codex_models(
+    client: &reqwest::Client,
+    ep: &crate::provider::EndpointConfig,
+) -> Result<Vec<ModelInfo>, CoreError> {
+    let url = format!(
+        "{}/models?client_version=0.177.4",
+        ep.base_url.trim_end_matches('/')
+    );
+    let mut req = client.get(&url);
+    if let Some(token) = &ep.bearer_token {
+        req = req.bearer_auth(token);
+    }
+    for (k, v) in &ep.extra_headers {
+        req = req.header(k, v);
+    }
+    let resp = req
+        .send()
+        .await
+        .map_err(|e| CoreError::Network(e.to_string()))?;
+    if !resp.status().is_success() {
+        return Err(CoreError::Provider(format!("HTTP {}", resp.status())));
+    }
+    let val: Value = resp
+        .json()
+        .await
+        .map_err(|e| CoreError::Provider(e.to_string()))?;
+    let mut models = Vec::new();
+    if let Some(arr) = val.get("models").and_then(Value::as_array) {
+        for item in arr {
+            if let Some(slug) = item.get("slug").and_then(Value::as_str) {
+                models.push(ModelInfo::new("codex", slug));
             }
         }
     }
