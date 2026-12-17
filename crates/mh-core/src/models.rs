@@ -1,0 +1,137 @@
+use crate::auth::AuthStore;
+use crate::config::Config;
+use crate::error::CoreError;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ModelInfo {
+    pub id: String,
+    pub provider: String,
+    pub model: String,
+}
+
+impl ModelInfo {
+    pub fn new(provider: &str, model: &str) -> Self {
+        Self {
+            id: format!("{provider}/{model}"),
+            provider: provider.to_string(),
+            model: model.to_string(),
+        }
+    }
+}
+
+pub fn static_codex_models() -> Vec<ModelInfo> {
+    [
+        "gpt-5.4",
+        "gpt-5.4-mini",
+        "gpt-5.3-codex",
+        "gpt-5.2-codex",
+        "gpt-5.1-codex-mini",
+    ]
+    .into_iter()
+    .map(|m| ModelInfo::new("codex", m))
+    .collect()
+}
+
+pub fn static_copilot_models() -> Vec<ModelInfo> {
+    [
+        "gpt-4.1",
+        "gpt-4o",
+        "gpt-5-mini",
+        "claude-sonnet-4",
+        "gemini-2.5-pro",
+    ]
+    .into_iter()
+    .map(|m| ModelInfo::new("copilot", m))
+    .collect()
+}
+
+pub async fn list_models(
+    config: &Config,
+    auth: &AuthStore,
+    provider_filter: Option<&str>,
+) -> Result<Vec<ModelInfo>, CoreError> {
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(5))
+        .build()
+        .map_err(|e| CoreError::Network(format!("failed to initialize HTTP client: {e}")))?;
+
+    let mut out = Vec::new();
+
+    let include = |name: &str| provider_filter.is_none_or(|f| f == name);
+
+    if include("codex") && auth.providers.contains_key("codex") {
+        out.extend(static_codex_models());
+    }
+
+    if include("copilot") && auth.providers.contains_key("copilot") {
+        out.extend(static_copilot_models());
+    }
+
+    if include("openrouter") {
+        let key = auth.get_api_key("openrouter").or_else(|| {
+            std::env::var("OPENROUTER_API_KEY")
+                .ok()
+                .filter(|s| !s.trim().is_empty())
+        });
+        if let Some(api_key) = key {
+            let base = std::env::var("MH_OPENROUTER_BASE_URL")
+                .unwrap_or_else(|_| "https://openrouter.ai/api/v1".to_string());
+            if let Ok(models) = fetch_openai_models(&client, &base, Some(&api_key), "openrouter").await
+            {
+                out.extend(models);
+            }
+        }
+    }
+
+    for (name, p) in &config.providers {
+        if !include(name) {
+            continue;
+        }
+        let key = auth.get_api_key(name).or_else(|| {
+            p.api_key_env
+                .as_deref()
+                .and_then(|e| std::env::var(e).ok())
+                .filter(|s| !s.trim().is_empty())
+        });
+        if let Ok(models) = fetch_openai_models(&client, &p.base_url, key.as_deref(), name).await {
+            out.extend(models);
+        }
+    }
+
+    Ok(out)
+}
+
+async fn fetch_openai_models(
+    client: &reqwest::Client,
+    base_url: &str,
+    bearer: Option<&str>,
+    provider: &str,
+) -> Result<Vec<ModelInfo>, CoreError> {
+    let url = format!("{}/models", base_url.trim_end_matches('/'));
+    let mut req = client.get(&url);
+    if let Some(token) = bearer {
+        req = req.bearer_auth(token);
+    }
+    let resp = req
+        .send()
+        .await
+        .map_err(|e| CoreError::Network(e.to_string()))?;
+    if !resp.status().is_success() {
+        return Err(CoreError::Provider(format!("HTTP {}", resp.status())));
+    }
+    let val: Value = resp
+        .json()
+        .await
+        .map_err(|e| CoreError::Provider(e.to_string()))?;
+    let mut models = Vec::new();
+    if let Some(arr) = val.get("data").and_then(Value::as_array) {
+        for item in arr {
+            if let Some(id) = item.get("id").and_then(Value::as_str) {
+                models.push(ModelInfo::new(provider, id));
+            }
+        }
+    }
+    Ok(models)
+}

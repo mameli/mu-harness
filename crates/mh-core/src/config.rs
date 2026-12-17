@@ -1,0 +1,87 @@
+use crate::error::CoreError;
+use crate::paths;
+use crate::provider::{EndpointConfig, WireKind};
+use crate::types::ReasoningLevel;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+pub const DEFAULT_BASH_TIMEOUT_SECS: u64 = 60;
+
+fn default_wire() -> WireKind {
+    WireKind::OpenaiChatCompletions
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CustomProviderConfig {
+    pub base_url: String,
+    #[serde(default = "default_wire")]
+    pub wire: WireKind,
+    #[serde(default)]
+    pub api_key_env: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Config {
+    #[serde(default)]
+    pub default_model: Option<String>,
+    #[serde(default)]
+    pub default_reasoning: Option<ReasoningLevel>,
+    #[serde(default)]
+    pub bash_timeout_secs: Option<u64>,
+    #[serde(default)]
+    pub providers: BTreeMap<String, CustomProviderConfig>,
+}
+
+impl Config {
+    pub fn load() -> Result<Self, CoreError> {
+        let path = paths::config_file_path()?;
+        if !path.exists() {
+            return Ok(Self::default());
+        }
+        let raw = std::fs::read_to_string(&path)
+            .map_err(|e| CoreError::Usage(format!("failed to read config.toml: {e}")))?;
+        toml::from_str(&raw).map_err(|e| {
+            let msg = e.message().replace('\n', " ");
+            CoreError::Usage(format!("invalid config.toml: {msg}"))
+        })
+    }
+
+    pub fn bash_timeout_secs(&self) -> u64 {
+        self.bash_timeout_secs.unwrap_or(DEFAULT_BASH_TIMEOUT_SECS)
+    }
+
+    pub fn resolve_custom_provider(
+        &self,
+        name: &str,
+        stored_api_key: Option<String>,
+    ) -> Result<Option<EndpointConfig>, CoreError> {
+        let Some(p) = self.providers.get(name) else {
+            return Ok(None);
+        };
+
+        let bearer_token = if let Some(key) = stored_api_key {
+            Some(key)
+        } else if let Some(env_name) = &p.api_key_env {
+            let val = std::env::var(env_name)
+                .ok()
+                .filter(|s| !s.trim().is_empty())
+                .ok_or_else(|| {
+                    CoreError::Auth(format!(
+                        "missing API key for provider '{name}' (set {env_name} or sign in)"
+                    ))
+                })?;
+            Some(val)
+        } else {
+            None
+        };
+
+        Ok(Some(EndpointConfig {
+            provider_name: name.to_string(),
+            base_url: p.base_url.clone(),
+            wire: p.wire,
+            bearer_token,
+            extra_headers: Vec::new(),
+            is_openrouter: p.base_url.contains("openrouter.ai"),
+        }))
+    }
+}

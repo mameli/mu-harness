@@ -1,0 +1,41 @@
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Event {
+    TextDelta {
+        text: String,
+    },
+    ReasoningDelta {
+        text: String,
+    },
+    ToolCall {
+        id: String,
+        name: String,
+        arguments: Value,
+    },
+    ToolResult {
+        id: String,
+        exit_code: i32,
+        duration_ms: u64,
+        output_preview: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        spilled_path: Option<String>,
+    },
+    Meter {
+        input_tokens: u64,
+        output_tokens: u64,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        context_window: Option<u64>,
+        turn: u32,
+        elapsed_ms: u64,
+    },
+    Done {
+        finish_reason: String,
+    },
+    Error {
+        code: String,
+        message: String,
+    },
+}

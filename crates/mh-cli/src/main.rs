@@ -1,0 +1,550 @@
+use clap::{Parser, Subcommand};
+use clap::error::ErrorKind;
+use mh_core::{
+    AgentOptions, AuthStore, Config, CoreError, Event, Message, ModelRef, ReasoningLevel,
+    SessionHandle, list_models, login_codex_headless, login_codex_pkce, login_copilot,
+    resolve_builtin_openrouter_endpoint, resolve_codex_endpoint, resolve_copilot_endpoint,
+    run_agent_turn,
+};
+use std::io::{BufRead, IsTerminal, Read, Write};
+use std::process::ExitCode;
+use std::str::FromStr;
+use tokio::sync::mpsc;
+
+#[derive(Debug, Parser)]
+#[command(name = "mh", version, about = "Fast minimal personal agent harness")]
+struct Cli {
+    #[command(subcommand)]
+    command: Option<Commands>,
+
+    /// One-shot prompt text
+    #[arg(short = 'p', long = "prompt")]
+    prompt: Option<String>,
+
+    /// Explicit provider/model (e.g. openrouter/anthropic/claude-sonnet-4)
+    #[arg(short = 'm', long = "model")]
+    model: Option<String>,
+
+    /// Reasoning effort: off, low, medium, high
+    #[arg(long = "reasoning")]
+    reasoning: Option<String>,
+
+    /// Replace the default system prompt (prefix with @ to read from a file)
+    #[arg(long = "system-prompt")]
+    system_prompt: Option<String>,
+
+    /// Disable all tools and execute a single turn
+    #[arg(long = "no-tools")]
+    no_tools: bool,
+
+    /// Keep conversation strictly in memory; write no session files
+    #[arg(long = "no-session")]
+    no_session: bool,
+
+    /// Ignore config.toml and AGENTS.md; requires --model
+    #[arg(long = "no-config")]
+    no_config: bool,
+
+    /// Emit structured JSONL events to stdout
+    #[arg(long = "jsonl")]
+    jsonl: bool,
+
+    /// Override default bash tool timeout in seconds
+    #[arg(long = "bash-timeout")]
+    bash_timeout: Option<u64>,
+
+    /// Resume the most recent session for the current working directory
+    #[arg(long = "continue")]
+    continue_session: bool,
+
+    /// Resume or create a specific JSONL session (ID or file path)
+    #[arg(long = "session")]
+    session: Option<String>,
+
+    /// Force line-oriented REPL mode even when stdin is not a TTY
+    #[arg(long = "repl", hide = true)]
+    repl: bool,
+}
+
+#[derive(Debug, Subcommand)]
+enum Commands {
+    /// Manage provider authentication in isolated auth.json
+    Auth {
+        #[command(subcommand)]
+        action: AuthCommands,
+    },
+    /// List available models
+    Models {
+        /// Filter by provider name
+        #[arg(long = "provider")]
+        provider: Option<String>,
+        /// Output as JSON
+        #[arg(long = "json")]
+        json: bool,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum AuthCommands {
+    /// Sign in or store credentials for a provider
+    Login {
+        /// Provider name (codex, copilot, openrouter, or custom provider)
+        provider: String,
+        /// Use device/headless login flow (for OAuth providers)
+        #[arg(long = "device")]
+        device: bool,
+        /// Provide API key directly (for API-key providers)
+        #[arg(long = "api-key")]
+        api_key: Option<String>,
+    },
+    /// Remove stored credentials for a provider
+    Logout {
+        /// Provider name
+        provider: String,
+    },
+    /// Show local authentication status (no network call)
+    Status {
+        /// Output as JSON
+        #[arg(long = "json")]
+        json: bool,
+    },
+}
+
+#[tokio::main(flavor = "current_thread")]
+async fn main() -> ExitCode {
+    let cli = match Cli::try_parse() {
+        Ok(c) => c,
+        Err(err) => {
+            if matches!(err.kind(), ErrorKind::DisplayHelp | ErrorKind::DisplayVersion) {
+                let _ = err.print();
+                return ExitCode::SUCCESS;
+            }
+            let reason = first_clap_reason(&err);
+            eprintln!("error: {reason}");
+            return ExitCode::from(2);
+        }
+    };
+
+    let jsonl = cli.jsonl;
+    match run(cli).await {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(err) => {
+            if jsonl {
+                let ev = Event::Error {
+                    code: err.code().to_string(),
+                    message: err.to_string(),
+                };
+                if let Ok(line) = serde_json::to_string(&ev) {
+                    println!("{line}");
+                }
+            }
+            eprintln!("error: {err}");
+            ExitCode::from(err.exit_code() as u8)
+        }
+    }
+}
+
+async fn run(cli: Cli) -> Result<(), CoreError> {
+    if let Some(cmd) = cli.command {
+        return run_subcommand(cmd, cli.no_config).await;
+    }
+
+    let config = if cli.no_config {
+        Config::default()
+    } else {
+        Config::load()?
+    };
+
+    let auth = AuthStore::load()?;
+
+    let model_str = match cli.model {
+        Some(m) => m,
+        None if cli.no_config => {
+            return Err(CoreError::Usage(
+                "--model is required when --no-config is set".to_string(),
+            ));
+        }
+        None => config.default_model.clone().ok_or_else(|| {
+            CoreError::Usage(
+                "no model specified (pass --model <provider>/<model> or set default_model in config.toml)"
+                    .to_string(),
+            )
+        })?,
+    };
+
+    let model_ref = ModelRef::parse(&model_str)?;
+    let cli_reasoning = cli
+        .reasoning
+        .as_deref()
+        .map(ReasoningLevel::from_str)
+        .transpose()?;
+    let reasoning = cli_reasoning.or(config.default_reasoning);
+    let bash_timeout_secs = cli.bash_timeout.unwrap_or_else(|| config.bash_timeout_secs());
+    let cwd = std::env::current_dir()?;
+
+    let system_prompt = resolve_system_prompt(cli.system_prompt.as_deref())?;
+
+    let stored_key = auth.get_api_key(&model_ref.provider);
+    let endpoint =
+        if let Some(custom) = config.resolve_custom_provider(&model_ref.provider, stored_key.clone())?
+        {
+            custom
+        } else {
+            match model_ref.provider.as_str() {
+                "openrouter" => resolve_builtin_openrouter_endpoint(stored_key)?,
+                "codex" => resolve_codex_endpoint().await?,
+                "copilot" => resolve_copilot_endpoint().await?,
+                other => {
+                    return Err(CoreError::Usage(format!("unknown provider '{other}'")));
+                }
+            }
+        };
+
+    let (session_handle, mut messages): (Option<SessionHandle>, Vec<Message>) = if cli.no_session {
+        (None, Vec::new())
+    } else if let Some(ref s) = cli.session {
+        let (h, msgs) = SessionHandle::open_or_create(s, &cwd, &model_ref.display())?;
+        (Some(h), msgs)
+    } else if cli.continue_session {
+        match SessionHandle::find_latest_for_cwd(&cwd)? {
+            Some((h, msgs)) => (Some(h), msgs),
+            None => (
+                Some(SessionHandle::create_new(&cwd, &model_ref.display())?),
+                Vec::new(),
+            ),
+        }
+    } else {
+        (
+            Some(SessionHandle::create_new(&cwd, &model_ref.display())?),
+            Vec::new(),
+        )
+    };
+
+    let opts = AgentOptions {
+        endpoint,
+        model: model_ref.model,
+        cwd,
+        custom_system_prompt: system_prompt,
+        reasoning,
+        no_tools: cli.no_tools,
+        no_config: cli.no_config,
+        bash_timeout_secs,
+    };
+
+    let is_repl = cli.prompt.is_none() && (cli.repl || std::io::stdin().is_terminal());
+
+    if is_repl {
+        run_repl(&opts, &session_handle, &mut messages, cli.jsonl).await
+    } else {
+        let user_prompt = read_user_prompt(cli.prompt)?;
+        run_single_turn(
+            &opts,
+            &session_handle,
+            &mut messages,
+            user_prompt,
+            cli.jsonl,
+            !cli.no_tools,
+        )
+        .await
+    }
+}
+
+async fn run_single_turn(
+    opts: &AgentOptions,
+    session_handle: &Option<SessionHandle>,
+    messages: &mut Vec<Message>,
+    user_prompt: String,
+    jsonl: bool,
+    show_agent_stderr: bool,
+) -> Result<(), CoreError> {
+    let before_len = messages.len();
+    let (tx, mut rx) = mpsc::unbounded_channel::<Event>();
+
+    let render_task = tokio::spawn(async move {
+        while let Some(ev) = rx.recv().await {
+            if jsonl {
+                let mut stdout = std::io::stdout().lock();
+                if let Ok(line) = serde_json::to_string(&ev) {
+                    let _ = writeln!(stdout, "{line}");
+                    let _ = stdout.flush();
+                }
+                continue;
+            }
+            match ev {
+                Event::TextDelta { text } => {
+                    let mut stdout = std::io::stdout().lock();
+                    let _ = write!(stdout, "{text}");
+                    let _ = stdout.flush();
+                }
+                Event::ToolCall { name, arguments, .. } if show_agent_stderr => {
+                    let cmd = arguments
+                        .get("command")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("");
+                    eprintln!("[tool:{name}] $ {cmd}");
+                }
+                Event::ToolResult {
+                    exit_code,
+                    duration_ms,
+                    spilled_path,
+                    ..
+                } if show_agent_stderr => {
+                    if let Some(p) = spilled_path {
+                        eprintln!("[exit: {exit_code} | {duration_ms}ms | spilled: {p}]");
+                    } else {
+                        eprintln!("[exit: {exit_code} | {duration_ms}ms]");
+                    }
+                }
+                Event::Meter {
+                    input_tokens,
+                    output_tokens,
+                    turn,
+                    elapsed_ms,
+                    ..
+                } if show_agent_stderr => {
+                    let s = elapsed_ms as f64 / 1000.0;
+                    eprintln!(
+                        "[tokens: {input_tokens}in/{output_tokens}out | turn: {turn} | elapsed: {s:.1}s]"
+                    );
+                }
+                _ => {}
+            }
+        }
+    });
+
+    let result = tokio::select! {
+        res = run_agent_turn(opts, messages, user_prompt, &tx) => res,
+        _ = tokio::signal::ctrl_c() => Err(CoreError::Interrupted),
+    };
+
+    drop(tx);
+    let _ = render_task.await;
+
+    let usage = result?;
+    if let Some(handle) = session_handle {
+        if messages.len() > before_len {
+            handle.append_messages(&messages[before_len..])?;
+        }
+        handle.append_usage(&usage)?;
+    }
+
+    Ok(())
+}
+
+async fn run_repl(
+    opts: &AgentOptions,
+    session_handle: &Option<SessionHandle>,
+    messages: &mut Vec<Message>,
+    jsonl: bool,
+) -> Result<(), CoreError> {
+    let is_tty = std::io::stdin().is_terminal();
+    let stdin = std::io::stdin();
+    let mut reader = stdin.lock();
+    let mut line = String::new();
+
+    loop {
+        if is_tty {
+            eprint!("> ");
+            let _ = std::io::stderr().flush();
+        }
+        line.clear();
+        let n = reader.read_line(&mut line)?;
+        if n == 0 {
+            break;
+        }
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if trimmed == "/exit" || trimmed == "/quit" {
+            break;
+        }
+
+        match run_single_turn(
+            opts,
+            session_handle,
+            messages,
+            trimmed.to_string(),
+            jsonl,
+            !opts.no_tools,
+        )
+        .await
+        {
+            Ok(()) => {
+                if !jsonl {
+                    println!();
+                }
+            }
+            Err(CoreError::Interrupted) => {
+                eprintln!("\n[interrupted]");
+            }
+            Err(err) => {
+                eprintln!("error: {err}");
+            }
+        }
+    }
+
+    Ok(())
+}
+
+async fn run_subcommand(cmd: Commands, no_config: bool) -> Result<(), CoreError> {
+    match cmd {
+        Commands::Auth { action } => match action {
+            AuthCommands::Login {
+                provider,
+                device,
+                api_key,
+            } => {
+                if provider == "copilot" {
+                    login_copilot(|uri, code| {
+                        eprintln!("Open {uri} and enter code: {code}");
+                    })
+                    .await?;
+                    eprintln!("signed in to copilot");
+                    return Ok(());
+                }
+                if provider == "codex" {
+                    if device {
+                        login_codex_headless(
+                            |url| {
+                                eprintln!("Open this URL to sign in:\n{url}");
+                                eprint!("Paste callback URL or authorization code: ");
+                                let _ = std::io::stderr().flush();
+                            },
+                            || {
+                                let mut line = String::new();
+                                std::io::stdin().read_line(&mut line)?;
+                                Ok(line)
+                            },
+                        )
+                        .await?;
+                    } else {
+                        login_codex_pkce(|url| {
+                            eprintln!("Open this URL to sign in:\n{url}");
+                        })
+                        .await?;
+                    }
+                    eprintln!("signed in to codex");
+                    return Ok(());
+                }
+                let key = match api_key {
+                    Some(k) if !k.trim().is_empty() => k.trim().to_string(),
+                    _ => {
+                        if std::io::stdin().is_terminal() {
+                            eprint!("API key for {provider}: ");
+                            let _ = std::io::stderr().flush();
+                        }
+                        let mut line = String::new();
+                        std::io::stdin().read_line(&mut line)?;
+                        let trimmed = line.trim().to_string();
+                        if trimmed.is_empty() {
+                            return Err(CoreError::Usage("empty API key".to_string()));
+                        }
+                        trimmed
+                    }
+                };
+                AuthStore::update(|store| {
+                    store.set_api_key(&provider, key);
+                    Ok(())
+                })?;
+                eprintln!("saved credentials for {provider}");
+                Ok(())
+            }
+            AuthCommands::Logout { provider } => {
+                let removed = AuthStore::update(|store| Ok(store.remove(&provider)))?;
+                if removed {
+                    eprintln!("removed credentials for {provider}");
+                } else {
+                    eprintln!("no credentials stored for {provider}");
+                }
+                Ok(())
+            }
+            AuthCommands::Status { json } => {
+                let store = AuthStore::load()?;
+                let statuses = store.status_list();
+                if json {
+                    let rendered = serde_json::to_string_pretty(&statuses)
+                        .map_err(|e| CoreError::Io(e.to_string()))?;
+                    println!("{rendered}");
+                } else {
+                    for st in statuses {
+                        let state = if st.signed_in {
+                            "signed-in"
+                        } else {
+                            "signed-out"
+                        };
+                        println!("{:<14} {:<12} ({})", st.provider, state, st.auth_type);
+                    }
+                }
+                Ok(())
+            }
+        },
+        Commands::Models { provider, json } => {
+            let config = if no_config {
+                Config::default()
+            } else {
+                Config::load()?
+            };
+            let auth = AuthStore::load()?;
+            let models = list_models(&config, &auth, provider.as_deref()).await?;
+            if json {
+                let rendered = serde_json::to_string_pretty(&models)
+                    .map_err(|e| CoreError::Io(e.to_string()))?;
+                println!("{rendered}");
+            } else {
+                for m in models {
+                    println!("{}", m.id);
+                }
+            }
+            Ok(())
+        }
+    }
+}
+
+fn resolve_system_prompt(raw: Option<&str>) -> Result<Option<String>, CoreError> {
+    let Some(s) = raw else {
+        return Ok(None);
+    };
+    if let Some(path) = s.strip_prefix('@') {
+        let content = std::fs::read_to_string(path)
+            .map_err(|e| CoreError::Usage(format!("failed to read system prompt '{path}': {e}")))?;
+        Ok(Some(content))
+    } else {
+        Ok(Some(s.to_string()))
+    }
+}
+
+fn read_user_prompt(prompt_arg: Option<String>) -> Result<String, CoreError> {
+    let stdin_text = if !std::io::stdin().is_terminal() {
+        let mut buf = String::new();
+        std::io::stdin()
+            .read_to_string(&mut buf)
+            .map_err(|e| CoreError::Io(format!("failed to read stdin: {e}")))?;
+        if buf.is_empty() { None } else { Some(buf) }
+    } else {
+        None
+    };
+
+    match (prompt_arg, stdin_text) {
+        (Some(p), Some(s)) => Ok(format!("{p}\n\n{s}")),
+        (Some(p), None) => Ok(p),
+        (None, Some(s)) => Ok(s),
+        (None, None) => Err(CoreError::Usage(
+            "no prompt provided (use -p <TEXT> or pipe input to stdin)".to_string(),
+        )),
+    }
+}
+
+fn first_clap_reason(err: &clap::Error) -> String {
+    let rendered = err.to_string();
+    for line in rendered.lines() {
+        let trimmed = line.trim();
+        if let Some(rest) = trimmed.strip_prefix("error:") {
+            return rest.trim().to_string();
+        }
+        if !trimmed.is_empty() {
+            return trimmed.to_string();
+        }
+    }
+    "invalid arguments".to_string()
+}
