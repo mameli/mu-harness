@@ -15,7 +15,8 @@ pub struct StatusInfo {
     pub reasoning: Option<ReasoningLevel>,
     pub no_tools: bool,
     pub cwd: PathBuf,
-    pub total_tokens: u64,
+    pub input_tokens: u64,
+    pub output_tokens: u64,
     pub last_elapsed_ms: Option<u64>,
 }
 
@@ -378,8 +379,8 @@ fn render_composer(
         Some(ms) => format!(" · {:.1}s", ms as f64 / 1000.0),
         None => String::new(),
     };
-    let tok_str = if status.total_tokens > 0 {
-        format!(" · {} tok", status.total_tokens)
+    let tok_str = if status.input_tokens + status.output_tokens > 0 {
+        format!(" · {}↑ {}↓", status.input_tokens, status.output_tokens)
     } else {
         String::new()
     };
@@ -444,7 +445,6 @@ fn clear_spinner_line(shown: &mut bool) {
 pub async fn render_tui_stream(mut rx: mpsc::UnboundedReceiver<Event>) {
     let mut in_reasoning = false;
     let mut md = MarkdownStreamer::default();
-    let mut last_meter: Option<(u64, u64, u32, u64)> = None;
     let mut waiting = true;
     let mut spinner_shown = false;
     let mut spinner_idx: usize = 0;
@@ -555,15 +555,7 @@ pub async fn render_tui_stream(mut rx: mpsc::UnboundedReceiver<Event>) {
                 );
                 waiting = true;
             }
-            Event::Meter {
-                input_tokens,
-                output_tokens,
-                turn,
-                elapsed_ms,
-                ..
-            } => {
-                last_meter = Some((input_tokens, output_tokens, turn, elapsed_ms));
-            }
+            Event::Meter { .. } => {}
             Event::Done { .. } => {
                 if in_reasoning {
                     let mut err = io::stderr().lock();
@@ -571,18 +563,6 @@ pub async fn render_tui_stream(mut rx: mpsc::UnboundedReceiver<Event>) {
                     in_reasoning = false;
                 }
                 md.flush_trailing();
-                if let Some((input_tokens, output_tokens, turn, elapsed_ms)) = last_meter.take() {
-                    let s = elapsed_ms as f64 / 1000.0;
-                    let mut err = io::stderr().lock();
-                    let _ = execute!(
-                        err,
-                        SetAttribute(Attribute::Dim),
-                        Print(format!(
-                            "  [{input_tokens}in/{output_tokens}out · turn {turn} · {s:.1}s]\n"
-                        )),
-                        SetAttribute(Attribute::Reset),
-                    );
-                }
             }
             Event::Error { message, .. } => {
                 md.flush_trailing();

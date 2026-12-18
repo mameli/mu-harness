@@ -596,7 +596,8 @@ async fn run_interactive_tui(
         reasoning: opts.reasoning,
         no_tools: opts.no_tools,
         cwd: opts.cwd.clone(),
-        total_tokens: 0,
+        input_tokens: 0,
+        output_tokens: 0,
         last_elapsed_ms: None,
     };
     let persist_history = !opts.no_config && !no_session;
@@ -641,7 +642,8 @@ async fn run_interactive_tui(
                 Ok(SlashOutcome::Exit) => break,
                 Ok(SlashOutcome::Handled) => {
                     if prompt.trim() == "/clear" || prompt.trim() == "/resume" {
-                        status.total_tokens = 0;
+                        status.input_tokens = 0;
+                        status.output_tokens = 0;
                         status.last_elapsed_ms = None;
                     }
                     continue;
@@ -666,7 +668,8 @@ async fn run_interactive_tui(
             .await
         {
             Ok(usage) => {
-                status.total_tokens = usage.input_tokens + usage.output_tokens;
+                status.input_tokens = usage.input_tokens;
+                status.output_tokens = usage.output_tokens;
                 status.last_elapsed_ms = Some(started.elapsed().as_millis() as u64);
             }
             Err(CoreError::Interrupted) => {
