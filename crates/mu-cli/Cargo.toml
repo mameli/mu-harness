@@ -1,18 +1,18 @@
 [package]
-name = "mh-cli"
+name = "mu-cli"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
 [[bin]]
-name = "mh"
+name = "mu"
 path = "src/main.rs"
 
 [dependencies]
 clap = { version = "4", features = ["derive"] }
 crossterm = "0.28"
 futures-util = "0.3"
-mh-core = { path = "../mh-core" }
+mu-core = { path = "../mu-core" }
 serde_json = "1"
 tokio = { version = "1", features = ["rt", "macros", "io-std", "io-util", "signal", "sync"] }
 

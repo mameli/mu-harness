@@ -24,7 +24,7 @@ fn auth_login_logout_status_and_0600_permissions() {
         .unwrap();
     assert_eq!(out.status.code(), Some(0));
 
-    let auth_path = env.xdg_config.join("micro-harness").join("auth.json");
+    let auth_path = env.xdg_config.join("mu-harness").join("auth.json");
     assert!(auth_path.exists());
     #[cfg(unix)]
     {
@@ -46,7 +46,7 @@ fn auth_login_logout_status_and_0600_permissions() {
     ])]);
     let out = env
         .cmd()
-        .env("MH_OPENROUTER_BASE_URL", &server.base_url)
+        .env("MU_OPENROUTER_BASE_URL", &server.base_url)
         .args([
             "-p",
             "hi",
@@ -132,7 +132,7 @@ fn models_json_discovers_openrouter_models() {
     let out = env
         .cmd()
         .env("OPENROUTER_API_KEY", "sk-key")
-        .env("MH_OPENROUTER_BASE_URL", &server.base_url)
+        .env("MU_OPENROUTER_BASE_URL", &server.base_url)
         .args(["models", "--provider", "openrouter", "--json"])
         .output()
         .unwrap();

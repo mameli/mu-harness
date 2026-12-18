@@ -92,7 +92,7 @@ pub async fn list_models(
                 .filter(|s| !s.trim().is_empty())
         });
         if let Some(api_key) = key {
-            let base = std::env::var("MH_OPENROUTER_BASE_URL")
+            let base = std::env::var("MU_OPENROUTER_BASE_URL")
                 .unwrap_or_else(|_| "https://openrouter.ai/api/v1".to_string());
             if let Ok(models) = fetch_openai_models(&client, &base, Some(&api_key), "openrouter").await
             {

@@ -1,7 +1,7 @@
 use crate::error::CoreError;
 use std::path::PathBuf;
 
-pub const APP_DIR_NAME: &str = "micro-harness";
+pub const APP_DIR_NAME: &str = "mu-harness";
 
 pub fn config_dir() -> Result<PathBuf, CoreError> {
     if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME")

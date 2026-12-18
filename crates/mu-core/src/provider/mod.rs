@@ -59,7 +59,7 @@ pub async fn stream_completion(
 pub fn resolve_builtin_openrouter_endpoint(
     stored_api_key: Option<String>,
 ) -> Result<EndpointConfig, CoreError> {
-    let base_url = std::env::var("MH_OPENROUTER_BASE_URL")
+    let base_url = std::env::var("MU_OPENROUTER_BASE_URL")
         .unwrap_or_else(|_| "https://openrouter.ai/api/v1".to_string());
     let api_key = stored_api_key
         .or_else(|| {
@@ -69,7 +69,7 @@ pub fn resolve_builtin_openrouter_endpoint(
         })
         .ok_or_else(|| {
             CoreError::Auth(
-                "missing OpenRouter API key (set OPENROUTER_API_KEY or run `mh auth login openrouter`)"
+                "missing OpenRouter API key (set OPENROUTER_API_KEY or run `mu auth login openrouter`)"
                     .to_string(),
             )
         })?;

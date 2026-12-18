@@ -10,7 +10,7 @@ fn config_defaults_and_flag_precedence_with_custom_keyless_provider() {
     ]);
 
     let env = TestEnv::new();
-    let cfg_dir = env.xdg_config.join("micro-harness");
+    let cfg_dir = env.xdg_config.join("mu-harness");
     std::fs::create_dir_all(&cfg_dir).unwrap();
     std::fs::write(
         cfg_dir.join("config.toml"),
@@ -74,7 +74,7 @@ fn custom_keyed_provider_uses_configured_env_var() {
     ])]);
 
     let env = TestEnv::new();
-    let cfg_dir = env.xdg_config.join("micro-harness");
+    let cfg_dir = env.xdg_config.join("mu-harness");
     std::fs::create_dir_all(&cfg_dir).unwrap();
     std::fs::write(
         cfg_dir.join("config.toml"),
@@ -133,7 +133,7 @@ api_key_env = "MISTRAL_API_KEY"
 #[test]
 fn no_config_ignores_config_toml_and_malformed_config_exits_2() {
     let env = TestEnv::new();
-    let cfg_dir = env.xdg_config.join("micro-harness");
+    let cfg_dir = env.xdg_config.join("mu-harness");
     std::fs::create_dir_all(&cfg_dir).unwrap();
     std::fs::write(cfg_dir.join("config.toml"), "this is = [not valid toml").unwrap();
 

@@ -21,7 +21,7 @@ fn agent_loop_executes_bash_tool_injects_meter_and_keeps_stdout_clean() {
     let out = env
         .cmd()
         .env("OPENROUTER_API_KEY", "sk-key")
-        .env("MH_OPENROUTER_BASE_URL", &server.base_url)
+        .env("MU_OPENROUTER_BASE_URL", &server.base_url)
         .args([
             "-p",
             "run echo",
@@ -80,7 +80,7 @@ fn agents_md_is_skipped_under_no_config_or_no_tools() {
     let out = env
         .cmd()
         .env("OPENROUTER_API_KEY", "sk-key")
-        .env("MH_OPENROUTER_BASE_URL", &server.base_url)
+        .env("MU_OPENROUTER_BASE_URL", &server.base_url)
         .args([
             "-p",
             "hi",
@@ -97,7 +97,7 @@ fn agents_md_is_skipped_under_no_config_or_no_tools() {
     let out = env
         .cmd()
         .env("OPENROUTER_API_KEY", "sk-key")
-        .env("MH_OPENROUTER_BASE_URL", &server.base_url)
+        .env("MU_OPENROUTER_BASE_URL", &server.base_url)
         .args([
             "-p",
             "hi",
@@ -131,7 +131,7 @@ fn bash_timeout_kills_process_group_and_returns_timeout_result() {
     let out = env
         .cmd()
         .env("OPENROUTER_API_KEY", "sk-key")
-        .env("MH_OPENROUTER_BASE_URL", &server.base_url)
+        .env("MU_OPENROUTER_BASE_URL", &server.base_url)
         .args([
             "-p",
             "run slow",
@@ -176,7 +176,7 @@ fn bash_large_output_spills_to_temp_file_and_truncates_inline() {
     let out = env
         .cmd()
         .env("OPENROUTER_API_KEY", "sk-key")
-        .env("MH_OPENROUTER_BASE_URL", &server.base_url)
+        .env("MU_OPENROUTER_BASE_URL", &server.base_url)
         .args([
             "-p",
             "big output",

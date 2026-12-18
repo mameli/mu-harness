@@ -225,7 +225,7 @@ impl TestEnv {
     }
 
     pub fn cmd(&self) -> Command {
-        let mut cmd = Command::new(env!("CARGO_BIN_EXE_mh"));
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_mu"));
         cmd.current_dir(&self.cwd)
             .stdin(std::process::Stdio::null())
             .env("HOME", &self.home)
@@ -234,7 +234,7 @@ impl TestEnv {
             .env_remove("OPENROUTER_API_KEY")
             .env_remove("OPENAI_API_KEY")
             .env_remove("GITHUB_TOKEN")
-            .env_remove("MH_OPENROUTER_BASE_URL");
+            .env_remove("MU_OPENROUTER_BASE_URL");
         cmd
     }
 }

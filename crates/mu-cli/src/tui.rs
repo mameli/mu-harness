@@ -3,7 +3,7 @@ use crossterm::event::{self, Event as TermEvent, KeyCode, KeyEvent, KeyModifiers
 use crossterm::execute;
 use crossterm::style::{Color, Print, ResetColor, SetForegroundColor};
 use crossterm::terminal::{self, Clear, ClearType};
-use mh_core::{CoreError, Event, ReasoningLevel};
+use mu_core::{CoreError, Event, ReasoningLevel};
 use std::io::{self, Write};
 use tokio::sync::mpsc;
 
@@ -41,7 +41,7 @@ pub fn print_welcome_banner(status: &StatusInfo) {
     let _ = execute!(
         out,
         SetForegroundColor(Color::Cyan),
-        Print("mh"),
+        Print("mu"),
         ResetColor,
         SetForegroundColor(Color::DarkGrey),
         Print(format!(

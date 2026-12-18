@@ -73,7 +73,7 @@ pub fn normalize_enterprise_domain(input: &str) -> Result<Option<String>, CoreEr
 }
 
 fn github_base_url(enterprise_domain: Option<&str>) -> String {
-    if let Ok(override_url) = std::env::var("MH_COPILOT_GITHUB_URL")
+    if let Ok(override_url) = std::env::var("MU_COPILOT_GITHUB_URL")
         && !override_url.trim().is_empty()
     {
         return override_url.trim_end_matches('/').to_string();
@@ -85,7 +85,7 @@ fn github_base_url(enterprise_domain: Option<&str>) -> String {
 }
 
 fn github_api_base_url(enterprise_domain: Option<&str>) -> String {
-    if let Ok(override_url) = std::env::var("MH_COPILOT_GITHUB_API_URL")
+    if let Ok(override_url) = std::env::var("MU_COPILOT_GITHUB_API_URL")
         && !override_url.trim().is_empty()
     {
         return override_url.trim_end_matches('/').to_string();
@@ -193,7 +193,7 @@ where
 
     let token_url = format!("{gh_base}/login/oauth/access_token");
     let deadline = now_unix_secs() + device.expires_in;
-    let poll_override_ms = std::env::var("MH_OAUTH_POLL_MS")
+    let poll_override_ms = std::env::var("MU_OAUTH_POLL_MS")
         .ok()
         .and_then(|v| v.parse::<u64>().ok());
     let mut interval_ms = poll_override_ms.unwrap_or(device.interval.max(1) * 1000);
@@ -297,7 +297,7 @@ async fn exchange_copilot_token(
 
     if !resp.status().is_success() {
         return Err(CoreError::Auth(format!(
-            "copilot token exchange rejected (HTTP {}); run `mh auth login copilot`",
+            "copilot token exchange rejected (HTTP {}); run `mu auth login copilot`",
             resp.status().as_u16()
         )));
     }
@@ -355,7 +355,7 @@ pub async fn resolve_copilot_endpoint(model: Option<&str>) -> Result<EndpointCon
         }) => (github_token.clone(), enterprise_domain.clone()),
         _ => {
             return Err(CoreError::Auth(
-                "not signed in to copilot (run `mh auth login copilot`)".to_string(),
+                "not signed in to copilot (run `mu auth login copilot`)".to_string(),
             ));
         }
     };
@@ -404,7 +404,7 @@ fn build_copilot_endpoint(
     enterprise_domain: Option<&str>,
     model: Option<&str>,
 ) -> EndpointConfig {
-    let base_url = std::env::var("MH_COPILOT_BASE_URL")
+    let base_url = std::env::var("MU_COPILOT_BASE_URL")
         .ok()
         .filter(|s| !s.trim().is_empty())
         .or_else(|| extract_base_url_from_token(&token))

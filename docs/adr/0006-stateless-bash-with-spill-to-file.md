@@ -10,4 +10,4 @@ Unbounded command output (e.g. verbose test logs or `find` across a large repo) 
 
 - Working directory changes (`cd`) and exported environment variables do not persist across separate `bash` tool calls; the system prompt states this explicitly.
 - On timeout, the harness terminates the entire subprocess group so background child processes are not orphaned, and returns a structured timeout message to the model instead of crashing the session.
-- When output exceeds 32 KB, the tool returns a head+tail preview (~16 KB) alongside the spill file path (e.g. `/tmp/mh-out-<id>.log`). Spill files live in the OS temp directory and are not automatically deleted during the session so the model can inspect them in subsequent turns.
+- When output exceeds 32 KB, the tool returns a head+tail preview (~16 KB) alongside the spill file path (e.g. `/tmp/mu-out-<id>.log`). Spill files live in the OS temp directory and are not automatically deleted during the session so the model can inspect them in subsequent turns.

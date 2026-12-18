@@ -2,7 +2,7 @@ mod tui;
 
 use clap::error::ErrorKind;
 use clap::{Parser, Subcommand};
-use mh_core::{
+use mu_core::{
     AgentOptions, AuthStore, Config, CoreError, EndpointConfig, Event, Message, ModelRef,
     ReasoningLevel, SessionHandle, list_models, login_codex_headless, login_codex_pkce,
     login_copilot, resolve_builtin_openrouter_endpoint, resolve_codex_endpoint,
@@ -15,7 +15,7 @@ use std::time::Instant;
 use tokio::sync::mpsc;
 
 #[derive(Debug, Parser)]
-#[command(name = "mh", version, about = "Fast minimal personal agent harness")]
+#[command(name = "mu", version, about = "Fast minimal personal agent harness")]
 struct Cli {
     #[command(subcommand)]
     command: Option<Commands>,
@@ -455,7 +455,7 @@ async fn run_single_turn(
     jsonl: bool,
     show_agent_stderr: bool,
     tui_styled: bool,
-) -> Result<mh_core::Usage, CoreError> {
+) -> Result<mu_core::Usage, CoreError> {
     let before_len = messages.len();
     let (tx, rx) = mpsc::unbounded_channel::<Event>();
 

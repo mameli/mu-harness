@@ -163,7 +163,7 @@ fn truncate_or_spill(full: &str) -> (String, Option<String>) {
         .map(|d| d.as_millis())
         .unwrap_or(0);
     let spill_path = std::env::temp_dir().join(format!(
-        "mh-out-{}-{}-{}.log",
+        "mu-out-{}-{}-{}.log",
         ts,
         std::process::id(),
         seq

@@ -88,7 +88,7 @@ fn codex_headless_login_and_responses_hermetic_inference() {
     // 1. Headless login via --device (pasting raw auth code)
     let mut child = env
         .cmd()
-        .env("MH_CODEX_AUTH_URL", &server.base_url)
+        .env("MU_CODEX_AUTH_URL", &server.base_url)
         .args(["auth", "login", "codex", "--device"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -117,7 +117,7 @@ fn codex_headless_login_and_responses_hermetic_inference() {
     // 3. Hermetic one-shot over openai-responses
     let out = env
         .cmd()
-        .env("MH_CODEX_BASE_URL", &server.base_url)
+        .env("MU_CODEX_BASE_URL", &server.base_url)
         .args([
             "-p",
             "hello codex",
@@ -173,7 +173,7 @@ fn codex_responses_multi_turn_bash_tool_call() {
     });
 
     let env = TestEnv::new();
-    let cfg_dir = env.xdg_config.join("micro-harness");
+    let cfg_dir = env.xdg_config.join("mu-harness");
     std::fs::create_dir_all(&cfg_dir).unwrap();
     std::fs::write(
         cfg_dir.join("auth.json"),
@@ -195,7 +195,7 @@ fn codex_responses_multi_turn_bash_tool_call() {
 
     let out = env
         .cmd()
-        .env("MH_CODEX_BASE_URL", &server.base_url)
+        .env("MU_CODEX_BASE_URL", &server.base_url)
         .args([
             "-p",
             "run bash",
@@ -247,7 +247,7 @@ fn codex_concurrent_refresh_runs_exactly_once() {
     });
 
     let env = TestEnv::new();
-    let cfg_dir = env.xdg_config.join("micro-harness");
+    let cfg_dir = env.xdg_config.join("mu-harness");
     std::fs::create_dir_all(&cfg_dir).unwrap();
     std::fs::write(
         cfg_dir.join("auth.json"),
@@ -269,8 +269,8 @@ fn codex_concurrent_refresh_runs_exactly_once() {
 
     let c1 = env
         .cmd()
-        .env("MH_CODEX_AUTH_URL", &server.base_url)
-        .env("MH_CODEX_BASE_URL", &server.base_url)
+        .env("MU_CODEX_AUTH_URL", &server.base_url)
+        .env("MU_CODEX_BASE_URL", &server.base_url)
         .args([
             "-p",
             "one",
@@ -287,8 +287,8 @@ fn codex_concurrent_refresh_runs_exactly_once() {
 
     let c2 = env
         .cmd()
-        .env("MH_CODEX_AUTH_URL", &server.base_url)
-        .env("MH_CODEX_BASE_URL", &server.base_url)
+        .env("MU_CODEX_AUTH_URL", &server.base_url)
+        .env("MU_CODEX_BASE_URL", &server.base_url)
         .args([
             "-p",
             "two",

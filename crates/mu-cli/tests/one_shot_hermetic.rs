@@ -17,7 +17,7 @@ fn one_shot_hermetic_streams_text_and_sends_no_tools() {
     let output = env
         .cmd()
         .env("OPENROUTER_API_KEY", "sk-test-key")
-        .env("MH_OPENROUTER_BASE_URL", &server.base_url)
+        .env("MU_OPENROUTER_BASE_URL", &server.base_url)
         .args([
             "-p",
             "Say hi",
@@ -69,7 +69,7 @@ fn stdin_and_prompt_are_combined_and_system_prompt_file_is_loaded() {
     let mut child = env
         .cmd()
         .env("OPENROUTER_API_KEY", "sk-test-key")
-        .env("MH_OPENROUTER_BASE_URL", &server.base_url)
+        .env("MU_OPENROUTER_BASE_URL", &server.base_url)
         .args([
             "-p",
             "Clean this:",
@@ -117,7 +117,7 @@ fn jsonl_mode_emits_typed_events() {
     let output = env
         .cmd()
         .env("OPENROUTER_API_KEY", "sk-test-key")
-        .env("MH_OPENROUTER_BASE_URL", &server.base_url)
+        .env("MU_OPENROUTER_BASE_URL", &server.base_url)
         .args([
             "-p",
             "hi",
@@ -177,7 +177,7 @@ fn exit_codes_and_single_line_errors() {
     let out = env
         .cmd()
         .env("OPENROUTER_API_KEY", "bad")
-        .env("MH_OPENROUTER_BASE_URL", &server_401.base_url)
+        .env("MU_OPENROUTER_BASE_URL", &server_401.base_url)
         .args(["-p", "hi", "--no-config", "--model", "openrouter/test/m"])
         .output()
         .unwrap();
@@ -195,7 +195,7 @@ fn exit_codes_and_single_line_errors() {
     let out = env
         .cmd()
         .env("OPENROUTER_API_KEY", "ok")
-        .env("MH_OPENROUTER_BASE_URL", &server_500.base_url)
+        .env("MU_OPENROUTER_BASE_URL", &server_500.base_url)
         .args(["-p", "hi", "--no-config", "--model", "openrouter/test/m"])
         .output()
         .unwrap();

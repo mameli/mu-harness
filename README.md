@@ -1,6 +1,4 @@
-# micro-harness (`mh`)
-
-> Working name. Both the repository name (`micro-harness`) and binary name (`mh`) are placeholders until a permanent name is chosen.
+# mu-harness (`mu`)
 
 A fast, minimal personal agent harness in Rust.
 
@@ -11,14 +9,14 @@ It combines two ideas:
 
 ## Status
 
-v1 implemented and verified against the black-box CLI integration test suite (22 tests covering Tickets 01–07). Ready for live OAuth login testing (`mh auth login codex` / `mh auth login copilot`).
+v1 implemented and verified against the black-box CLI integration test suite (22 tests covering Tickets 01–07). Ready for live OAuth login testing (`mu auth login codex` / `mu auth login copilot`).
 
 ## Scope (v1)
 
 - **Single binary in Rust** (`core` library + `cli` binary workspace), targeting macOS and Linux with ~2–5 ms cold start and no OpenSSL dependency.
 - **Two modes**:
-  - **One-shot** (`mh -p "..."` or piped `stdin`), streaming plain text to `stdout` (or structured events with `--jsonl`).
-  - **Minimal line-oriented REPL** (`mh`) for interactive agent sessions. TUI and RPC/daemon modes are intentionally deferred to later phases.
+  - **One-shot** (`mu -p "..."` or piped `stdin`), streaming plain text to `stdout` (or structured events with `--jsonl`).
+  - **Minimal line-oriented REPL** (`mu`) for interactive agent sessions. TUI and RPC/daemon modes are intentionally deferred to later phases.
 - **Providers & Auth**:
   - OpenAI / ChatGPT (Codex) via OAuth (PKCE localhost callback + headless fallback).
   - GitHub Copilot via OAuth Device Flow.

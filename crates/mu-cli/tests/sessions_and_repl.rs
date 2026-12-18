@@ -14,7 +14,7 @@ fn no_session_writes_nothing_to_data_dir() {
     let out = env
         .cmd()
         .env("OPENROUTER_API_KEY", "sk-key")
-        .env("MH_OPENROUTER_BASE_URL", &server.base_url)
+        .env("MU_OPENROUTER_BASE_URL", &server.base_url)
         .args([
             "-p",
             "hi",
@@ -28,7 +28,7 @@ fn no_session_writes_nothing_to_data_dir() {
         .unwrap();
 
     assert_eq!(out.status.code(), Some(0));
-    assert!(!env.xdg_data.join("micro-harness").exists());
+    assert!(!env.xdg_data.join("mu-harness").exists());
 }
 
 #[test]
@@ -51,7 +51,7 @@ fn session_persists_jsonl_and_resumes_with_continue_and_explicit_session() {
     let out = env
         .cmd()
         .env("OPENROUTER_API_KEY", "sk-key")
-        .env("MH_OPENROUTER_BASE_URL", &server.base_url)
+        .env("MU_OPENROUTER_BASE_URL", &server.base_url)
         .args([
             "-p",
             "Remember 42",
@@ -63,7 +63,7 @@ fn session_persists_jsonl_and_resumes_with_continue_and_explicit_session() {
         .unwrap();
     assert_eq!(out.status.code(), Some(0));
 
-    let sessions_dir = env.xdg_data.join("micro-harness").join("sessions");
+    let sessions_dir = env.xdg_data.join("mu-harness").join("sessions");
     let entries: Vec<_> = std::fs::read_dir(&sessions_dir)
         .unwrap()
         .map(|e| e.unwrap().path())
@@ -79,7 +79,7 @@ fn session_persists_jsonl_and_resumes_with_continue_and_explicit_session() {
     let out = env
         .cmd()
         .env("OPENROUTER_API_KEY", "sk-key")
-        .env("MH_OPENROUTER_BASE_URL", &server.base_url)
+        .env("MU_OPENROUTER_BASE_URL", &server.base_url)
         .args([
             "-p",
             "What did I say?",
@@ -105,7 +105,7 @@ fn session_persists_jsonl_and_resumes_with_continue_and_explicit_session() {
     let out = env
         .cmd()
         .env("OPENROUTER_API_KEY", "sk-key")
-        .env("MH_OPENROUTER_BASE_URL", &server.base_url)
+        .env("MU_OPENROUTER_BASE_URL", &server.base_url)
         .args([
             "-p",
             "hello named",
@@ -132,7 +132,7 @@ fn repl_handles_multiple_turns_and_preserves_history() {
     let mut child = env
         .cmd()
         .env("OPENROUTER_API_KEY", "sk-key")
-        .env("MH_OPENROUTER_BASE_URL", &server.base_url)
+        .env("MU_OPENROUTER_BASE_URL", &server.base_url)
         .args([
             "--repl",
             "--no-tools",
@@ -179,7 +179,7 @@ fn repl_slash_commands_switch_model_reasoning_and_clear_context() {
     let mut child = env
         .cmd()
         .env("OPENROUTER_API_KEY", "sk-key")
-        .env("MH_OPENROUTER_BASE_URL", &server.base_url)
+        .env("MU_OPENROUTER_BASE_URL", &server.base_url)
         .args([
             "--repl",
             "--no-tools",
@@ -231,7 +231,7 @@ fn empty_repl_creates_no_session_file_and_continue_skips_empty_sessions() {
     let mut child = env
         .cmd()
         .env("OPENROUTER_API_KEY", "sk-key")
-        .env("MH_OPENROUTER_BASE_URL", &server.base_url)
+        .env("MU_OPENROUTER_BASE_URL", &server.base_url)
         .args(["--repl", "--no-tools", "--model", "openrouter/test/m"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -241,20 +241,20 @@ fn empty_repl_creates_no_session_file_and_continue_skips_empty_sessions() {
     writeln!(child.stdin.as_mut().unwrap(), "/exit").unwrap();
     let out = child.wait_with_output().unwrap();
     assert_eq!(out.status.code(), Some(0));
-    assert!(!env.xdg_data.join("micro-harness").join("sessions").exists());
+    assert!(!env.xdg_data.join("mu-harness").join("sessions").exists());
 
     // 2. Create one real session
     let out = env
         .cmd()
         .env("OPENROUTER_API_KEY", "sk-key")
-        .env("MH_OPENROUTER_BASE_URL", &server.base_url)
+        .env("MU_OPENROUTER_BASE_URL", &server.base_url)
         .args(["-p", "remember alpha", "--no-tools", "--model", "openrouter/test/m"])
         .output()
         .unwrap();
     assert_eq!(out.status.code(), Some(0));
 
     // 3. Drop a newer empty meta-only session file into sessions/
-    let sessions_dir = env.xdg_data.join("micro-harness").join("sessions");
+    let sessions_dir = env.xdg_data.join("mu-harness").join("sessions");
     std::fs::write(
         sessions_dir.join("9999999999-99999-1.jsonl"),
         format!(
@@ -268,7 +268,7 @@ fn empty_repl_creates_no_session_file_and_continue_skips_empty_sessions() {
     let out = env
         .cmd()
         .env("OPENROUTER_API_KEY", "sk-key")
-        .env("MH_OPENROUTER_BASE_URL", &server.base_url)
+        .env("MU_OPENROUTER_BASE_URL", &server.base_url)
         .args(["-p", "follow up", "--no-tools", "--continue", "--model", "openrouter/test/m"])
         .output()
         .unwrap();

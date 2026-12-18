@@ -64,9 +64,9 @@ fn copilot_device_flow_login_and_hermetic_inference() {
     // 1. Device flow login (with --enterprise domain)
     let out = env
         .cmd()
-        .env("MH_COPILOT_GITHUB_URL", &server.base_url)
-        .env("MH_COPILOT_GITHUB_API_URL", &server.base_url)
-        .env("MH_OAUTH_POLL_MS", "10")
+        .env("MU_COPILOT_GITHUB_URL", &server.base_url)
+        .env("MU_COPILOT_GITHUB_API_URL", &server.base_url)
+        .env("MU_OAUTH_POLL_MS", "10")
         .args(["auth", "login", "copilot", "--enterprise", "https://acme.ghe.com"])
         .output()
         .unwrap();
@@ -77,7 +77,7 @@ fn copilot_device_flow_login_and_hermetic_inference() {
 
     // Verify enterprise_domain and derived api_base_url are stored in auth.json
     let auth_raw: Value = serde_json::from_str(
-        &std::fs::read_to_string(env.xdg_config.join("micro-harness").join("auth.json")).unwrap(),
+        &std::fs::read_to_string(env.xdg_config.join("mu-harness").join("auth.json")).unwrap(),
     )
     .unwrap();
     assert_eq!(
@@ -99,7 +99,7 @@ fn copilot_device_flow_login_and_hermetic_inference() {
     // 3. Hermetic inference with copilot/gpt-4.1
     let out = env
         .cmd()
-        .env("MH_COPILOT_BASE_URL", &server.base_url)
+        .env("MU_COPILOT_BASE_URL", &server.base_url)
         .args([
             "-p",
             "hi copilot",
@@ -149,7 +149,7 @@ fn copilot_concurrent_refresh_only_exchanges_token_once() {
     });
 
     let env = TestEnv::new();
-    let cfg_dir = env.xdg_config.join("micro-harness");
+    let cfg_dir = env.xdg_config.join("mu-harness");
     std::fs::create_dir_all(&cfg_dir).unwrap();
     std::fs::write(
         cfg_dir.join("auth.json"),
@@ -169,11 +169,11 @@ fn copilot_concurrent_refresh_only_exchanges_token_once() {
     )
     .unwrap();
 
-    // Spawn two mh processes in parallel
+    // Spawn two mu processes in parallel
     let c1 = env
         .cmd()
-        .env("MH_COPILOT_GITHUB_API_URL", &server.base_url)
-        .env("MH_COPILOT_BASE_URL", &server.base_url)
+        .env("MU_COPILOT_GITHUB_API_URL", &server.base_url)
+        .env("MU_COPILOT_BASE_URL", &server.base_url)
         .args([
             "-p",
             "one",
@@ -190,8 +190,8 @@ fn copilot_concurrent_refresh_only_exchanges_token_once() {
 
     let c2 = env
         .cmd()
-        .env("MH_COPILOT_GITHUB_API_URL", &server.base_url)
-        .env("MH_COPILOT_BASE_URL", &server.base_url)
+        .env("MU_COPILOT_GITHUB_API_URL", &server.base_url)
+        .env("MU_COPILOT_BASE_URL", &server.base_url)
         .args([
             "-p",
             "two",

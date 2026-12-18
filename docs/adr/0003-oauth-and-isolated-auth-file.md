@@ -10,8 +10,8 @@ Keeping credentials in an isolated `auth.json` instead of the OS Keychain or alo
 
 ## Consequences
 
-- `mh auth login copilot` uses GitHub's OAuth Device Flow (URL + user code), which works uniformly on desktop and headless SSH.
-- `mh auth login codex` uses browser PKCE with a `localhost` callback, plus a `--device` / manual URL-paste fallback for headless VPS environments.
+- `mu auth login copilot` uses GitHub's OAuth Device Flow (URL + user code), which works uniformly on desktop and headless SSH.
+- `mu auth login codex` uses browser PKCE with a `localhost` callback, plus a `--device` / manual URL-paste fallback for headless VPS environments.
 - Token refresh happens automatically before expiry and is serialized across concurrent invocations via an advisory lock file (`auth.json.lock`) and atomic write-then-rename so parallel runs (e.g. Dimmela and Takku at the same time) cannot corrupt `auth.json` or burn the same refresh token twice.
 - Vendor OAuth endpoints and client flows are unofficial/mutable surfaces and will require occasional maintenance when upstream changes; isolating them in `auth.rs` keeps that churn out of the rest of the codebase.
 - An explicit OAuth provider (`codex/*`, `copilot/*`) never falls back to ambient environment variables like `OPENAI_API_KEY` or `GITHUB_TOKEN`, preventing accidental per-token billing.

@@ -1,6 +1,4 @@
-# micro-harness (`mh`) — v1 Specification
-
-> `micro-harness` / `mh` is a temporary working name. Replace the crate, binary, and XDG directory names once the final name is chosen.
+# mu-harness (`mu`) — v1 Specification
 
 ## 1. Goals and Non-Goals
 
@@ -26,10 +24,10 @@
 Single Cargo workspace with two crates:
 
 ```text
-micro-harness/
+mu-harness/
 ├── Cargo.toml
 ├── crates/
-│   ├── mh-core/          # Pure library: providers, wire adapters, OAuth, loop, bash tool, session, config
+│   ├── mu-core/          # Pure library: providers, wire adapters, OAuth, loop, bash tool, session, config
 │   │   └── src/
 │   │       ├── lib.rs
 │   │       ├── auth.rs       # auth.json storage, file locking, OAuth flows, atomic token refresh
@@ -42,7 +40,7 @@ micro-harness/
 │   │       │   └── responses.rs          # OpenAI Responses API SSE adapter
 │   │       ├── session.rs    # Append-only JSONL session log (or in-memory)
 │   │       └── shell.rs      # Stateless `bash -c` tool + timeout + spill-to-file
-│   └── mh-cli/           # Thin binary: clap parsing, stdin/stdout/stderr, REPL, auth/models subcommands
+│   └── mu-cli/           # Thin binary: clap parsing, stdin/stdout/stderr, REPL, auth/models subcommands
 │       └── src/
 │           └── main.rs
 └── docs/
@@ -63,22 +61,22 @@ micro-harness/
 
 ```text
 # Interactive minimal REPL (default when stdin is a TTY and no prompt is given)
-mh [OPTIONS]
+mu [OPTIONS]
 
 # One-shot with prompt argument
-mh -p "Summarize this diff" [OPTIONS]
+mu -p "Summarize this diff" [OPTIONS]
 
 # One-shot with stdin (and optional prompt prepended)
-cat transcript.md | mh --no-tools --no-session --no-config --model codex/gpt-5.4-mini
-cat transcript.md | mh -p "Extract action items" --no-tools --no-session --no-config --model copilot/gpt-4.1
+cat transcript.md | mu --no-tools --no-session --no-config --model codex/gpt-5.4-mini
+cat transcript.md | mu -p "Extract action items" --no-tools --no-session --no-config --model copilot/gpt-4.1
 
 # Auth management
-mh auth login <codex|copilot|openrouter|<provider>> [--device]
-mh auth logout <provider>
-mh auth status [--json]
+mu auth login <codex|copilot|openrouter|<provider>> [--device]
+mu auth logout <provider>
+mu auth status [--json]
 
 # Model discovery
-mh models [--provider <name>] [--json]
+mu models [--provider <name>] [--json]
 ```
 
 ### 3.2 Flags
@@ -124,7 +122,7 @@ This guarantees that an ambient API key in the environment can never silently bi
 
 ## 4. Core Event Stream
 
-`mh-core` communicates exclusively through an async stream of typed events:
+`mu-core` communicates exclusively through an async stream of typed events:
 
 ```rust
 pub enum Event {
@@ -158,7 +156,7 @@ pub enum Event {
 
 ### 5.2 Isolated `auth.json`
 
-Location: `$XDG_CONFIG_HOME/micro-harness/auth.json` (fallback: `~/.config/micro-harness/auth.json`), created with permissions `0600`.
+Location: `$XDG_CONFIG_HOME/mu-harness/auth.json` (fallback: `~/.config/mu-harness/auth.json`), created with permissions `0600`.
 
 - Completely separate from `config.toml` and `sessions/`.
 - Token refresh happens automatically when an access token is expired or within a 60-second safety margin.
@@ -194,14 +192,14 @@ Example schema:
 
 ### 5.3 Model & Auth Discovery
 
-- `mh auth status --json` checks `auth.json` locally (no network call) and reports which providers are configured/signed in and whether tokens are present.
-- `mh models --json` returns available `provider/model` entries (cached with a short TTL or queried from provider catalog where available, with a static fallback list for `codex`/`copilot` when offline).
+- `mu auth status --json` checks `auth.json` locally (no network call) and reports which providers are configured/signed in and whether tokens are present.
+- `mu models --json` returns available `provider/model` entries (cached with a short TTL or queried from provider catalog where available, with a static fallback list for `codex`/`copilot` when offline).
 
 ---
 
 ## 6. Configuration (`config.toml`)
 
-Location: `$XDG_CONFIG_HOME/micro-harness/config.toml` (fallback: `~/.config/micro-harness/config.toml`).
+Location: `$XDG_CONFIG_HOME/mu-harness/config.toml` (fallback: `~/.config/mu-harness/config.toml`).
 
 Precedence: **CLI flags > `config.toml` > built-in defaults**.
 When `--no-config` is passed, `config.toml` is not read at all and `--model` is mandatory.
@@ -255,7 +253,7 @@ Execution rules:
 - Stateless `bash -c <command>` in the process's current working directory.
 - Captures combined or clearly labeled `stdout` and `stderr`, plus exit code and wall-clock duration.
 - Default timeout: `60s` (overridable via `--bash-timeout` or per-call `timeout_secs`). On timeout, kills the process group and returns a timeout tool result to the model.
-- Output truncation: if output exceeds `32 KB`, keeps a head + tail preview (~16 KB total) and spills the full output to a temp file (e.g. `/tmp/mh-out-<id>.log`), returning the path in the tool result so the model can inspect specific slices with `sed`/`grep`.
+- Output truncation: if output exceeds `32 KB`, keeps a head + tail preview (~16 KB total) and spills the full output to a temp file (e.g. `/tmp/mu-out-<id>.log`), returning the path in the tool result so the model can inspect specific slices with `sed`/`grep`.
 
 ### 7.3 Per-Turn Meter
 
@@ -271,7 +269,7 @@ No automatic hidden compaction occurs in v1.
 
 ## 8. Sessions
 
-Location: `$XDG_DATA_HOME/micro-harness/sessions/<timestamp>-<shortid>.jsonl` (fallback: `~/.local/share/micro-harness/sessions/`).
+Location: `$XDG_DATA_HOME/mu-harness/sessions/<timestamp>-<shortid>.jsonl` (fallback: `~/.local/share/mu-harness/sessions/`).
 
 - Append-only JSONL: line 1 is session metadata (`id`, `cwd`, `model`, `created_at`); subsequent lines are conversation messages (`system`, `user`, `assistant`, `tool`) and usage records.
 - With `--no-session`: no directory is created, no file is read or written.
@@ -280,10 +278,10 @@ Location: `$XDG_DATA_HOME/micro-harness/sessions/<timestamp>-<shortid>.jsonl` (f
 
 ## 9. Integration with Dimmela and Takku
 
-Dimmela ([ADR 0005](../../dimmela/docs/adr/0005-agent-clis-run-with-nothing-of-the-users-setup.md)) and Takku ([ADR 0017](../../takku/docs/adr/0017-agent-clis-run-with-nothing-of-the-users-setup.md)) can invoke `mh` directly as an `AgentCLI` profile:
+Dimmela ([ADR 0005](../../dimmela/docs/adr/0005-agent-clis-run-with-nothing-of-the-users-setup.md)) and Takku ([ADR 0017](../../takku/docs/adr/0017-agent-clis-run-with-nothing-of-the-users-setup.md)) can invoke `mu` directly as an `AgentCLI` profile:
 
 ```sh
-mh \
+mu \
   --no-tools \
   --no-session \
   --no-config \

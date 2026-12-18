@@ -29,14 +29,14 @@ fn default_expires_in() -> u64 {
 }
 
 fn codex_auth_base() -> String {
-    std::env::var("MH_CODEX_AUTH_URL")
+    std::env::var("MU_CODEX_AUTH_URL")
         .unwrap_or_else(|_| DEFAULT_CODEX_AUTH_BASE.to_string())
         .trim_end_matches('/')
         .to_string()
 }
 
 fn codex_api_base() -> String {
-    std::env::var("MH_CODEX_BASE_URL")
+    std::env::var("MU_CODEX_BASE_URL")
         .unwrap_or_else(|_| DEFAULT_CODEX_API_BASE.to_string())
         .trim_end_matches('/')
         .to_string()
@@ -85,7 +85,7 @@ pub async fn login_codex_pkce<F>(mut on_authorize_url: F) -> Result<(), CoreErro
 where
     F: FnMut(&str),
 {
-    let port: u16 = std::env::var("MH_CODEX_CALLBACK_PORT")
+    let port: u16 = std::env::var("MU_CODEX_CALLBACK_PORT")
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(DEFAULT_CALLBACK_PORT);
@@ -136,7 +136,7 @@ where
     let _ = write_callback_html(
         &mut socket,
         200,
-        "Signed in to micro-harness. You can close this tab.",
+        "Signed in to mu-harness. You can close this tab.",
     )
     .await;
 
@@ -279,7 +279,7 @@ pub async fn resolve_codex_endpoint() -> Result<EndpointConfig, CoreError> {
         }) => (refresh_token.clone(), account_id.clone()),
         _ => {
             return Err(CoreError::Auth(
-                "not signed in to codex (run `mh auth login codex`)".to_string(),
+                "not signed in to codex (run `mu auth login codex`)".to_string(),
             ));
         }
     };
@@ -302,7 +302,7 @@ pub async fn resolve_codex_endpoint() -> Result<EndpointConfig, CoreError> {
 
     if !resp.status().is_success() {
         return Err(CoreError::Auth(format!(
-            "codex token refresh rejected (HTTP {}); run `mh auth login codex`",
+            "codex token refresh rejected (HTTP {}); run `mu auth login codex`",
             resp.status().as_u16()
         )));
     }
@@ -399,7 +399,7 @@ async fn write_callback_html(
 }
 
 fn try_open_browser(url: &str) {
-    if std::env::var("MH_NO_BROWSER").ok().as_deref() == Some("1") {
+    if std::env::var("MU_NO_BROWSER").ok().as_deref() == Some("1") {
         return;
     }
     #[cfg(target_os = "macos")]
