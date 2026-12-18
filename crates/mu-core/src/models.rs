@@ -119,6 +119,66 @@ pub async fn list_models(
     Ok(out)
 }
 
+/// Fuzzy-match a short model query (e.g. `haiku`, `gpt-5.4-mini`) against available models.
+/// Preference order:
+/// 1. Exact match on full `id` or `model` (case-insensitive)
+/// 2. Substring match on `model` or `id` (shortest matching `model` wins)
+/// 3. Ordered subsequence match on `id` (shortest matching `id` wins)
+pub fn resolve_model_fuzzy(query: &str, models: &[ModelInfo]) -> Option<String> {
+    let q = query.trim().to_ascii_lowercase();
+    if q.is_empty() {
+        return None;
+    }
+
+    if let Some(exact) = models
+        .iter()
+        .find(|m| m.id.eq_ignore_ascii_case(&q) || m.model.eq_ignore_ascii_case(&q))
+    {
+        return Some(exact.id.clone());
+    }
+
+    let mut substr_matches: Vec<&ModelInfo> = models
+        .iter()
+        .filter(|m| {
+            m.model.to_ascii_lowercase().contains(&q) || m.id.to_ascii_lowercase().contains(&q)
+        })
+        .collect();
+    if !substr_matches.is_empty() {
+        substr_matches.sort_by_key(|m| {
+            let in_model = m.model.to_ascii_lowercase().contains(&q);
+            (!in_model, m.model.len(), m.id.len())
+        });
+        return Some(substr_matches[0].id.clone());
+    }
+
+    let mut subseq_matches: Vec<&ModelInfo> = models
+        .iter()
+        .filter(|m| is_subsequence(&q, &m.id.to_ascii_lowercase()))
+        .collect();
+    if !subseq_matches.is_empty() {
+        subseq_matches.sort_by_key(|m| (m.model.len(), m.id.len()));
+        return Some(subseq_matches[0].id.clone());
+    }
+
+    None
+}
+
+fn is_subsequence(needle: &str, haystack: &str) -> bool {
+    let mut chars = needle.chars();
+    let Some(mut cur) = chars.next() else {
+        return true;
+    };
+    for h in haystack.chars() {
+        if h == cur {
+            match chars.next() {
+                Some(next) => cur = next,
+                None => return true,
+            }
+        }
+    }
+    false
+}
+
 async fn fetch_openai_models(
     client: &reqwest::Client,
     base_url: &str,

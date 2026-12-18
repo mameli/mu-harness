@@ -2,7 +2,7 @@ use crate::error::CoreError;
 use crate::events::Event;
 use crate::provider::{CompletionRequest, EndpointConfig, stream_completion};
 use crate::shell::{bash_tool_definition, run_bash};
-use crate::types::{Message, ReasoningLevel, Usage};
+use crate::types::{Message, ReasoningLevel, Role, Usage};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 use tokio::sync::mpsc;
@@ -12,6 +12,7 @@ pub struct AgentOptions {
     pub model: String,
     pub cwd: PathBuf,
     pub custom_system_prompt: Option<String>,
+    pub append_system_prompt: Option<String>,
     pub reasoning: Option<ReasoningLevel>,
     pub no_tools: bool,
     pub no_config: bool,
@@ -21,44 +22,59 @@ pub struct AgentOptions {
 pub fn build_system_prompt(
     cwd: &Path,
     custom_system_prompt: Option<&str>,
+    append_system_prompt: Option<&str>,
     no_tools: bool,
     no_config: bool,
 ) -> Option<String> {
-    if let Some(custom) = custom_system_prompt {
-        return if custom.is_empty() {
+    let mut base = if let Some(custom) = custom_system_prompt {
+        if custom.is_empty() {
             None
         } else {
             Some(custom.to_string())
-        };
-    }
+        }
+    } else if no_tools {
+        None
+    } else {
+        let mut prompt = format!(
+            "You are a concise, direct engineering assistant running in a terminal.\n\
+             Environment: os={}, arch={}, cwd={}.\n\
+             You have one tool: `bash`, which runs `bash -c <command>` in the current working directory. \
+             Each `bash` call is stateless (working directory changes and exported env vars do not persist across calls; chain commands with `&&` when needed). \
+             Large outputs are truncated and spilled to a temporary file whose path is provided so you can inspect slices with `sed`, `rg`, or `tail`. \
+             Be direct, verify changes by running commands, and avoid unnecessary narration.",
+            std::env::consts::OS,
+            std::env::consts::ARCH,
+            cwd.display()
+        );
 
-    if no_tools {
-        return None;
-    }
+        if !no_config {
+            let agents_md = cwd.join("AGENTS.md");
+            if let Ok(content) = std::fs::read_to_string(&agents_md)
+                && !content.trim().is_empty()
+            {
+                prompt.push_str("\n\n# Project Instructions (AGENTS.md)\n\n");
+                prompt.push_str(content.trim());
+            }
+        }
 
-    let mut prompt = format!(
-        "You are a concise, direct engineering assistant running in a terminal.\n\
-         Environment: os={}, arch={}, cwd={}.\n\
-         You have one tool: `bash`, which runs `bash -c <command>` in the current working directory. \
-         Each `bash` call is stateless (working directory changes and exported env vars do not persist across calls; chain commands with `&&` when needed). \
-         Large outputs are truncated and spilled to a temporary file whose path is provided so you can inspect slices with `sed`, `rg`, or `tail`. \
-         Be direct, verify changes by running commands, and avoid unnecessary narration.",
-        std::env::consts::OS,
-        std::env::consts::ARCH,
-        cwd.display()
-    );
+        Some(prompt)
+    };
 
-    if !no_config {
-        let agents_md = cwd.join("AGENTS.md");
-        if let Ok(content) = std::fs::read_to_string(&agents_md)
-            && !content.trim().is_empty()
-        {
-            prompt.push_str("\n\n# Project Instructions (AGENTS.md)\n\n");
-            prompt.push_str(content.trim());
+    if let Some(extra) = append_system_prompt
+        && !extra.trim().is_empty()
+    {
+        match &mut base {
+            Some(existing) => {
+                existing.push_str("\n\n");
+                existing.push_str(extra.trim());
+            }
+            None => {
+                base = Some(extra.trim().to_string());
+            }
         }
     }
 
-    Some(prompt)
+    base
 }
 
 pub async fn run_agent_turn(
@@ -75,6 +91,7 @@ pub async fn run_agent_turn(
         && let Some(sys) = build_system_prompt(
             &opts.cwd,
             opts.custom_system_prompt.as_deref(),
+            opts.append_system_prompt.as_deref(),
             opts.no_tools,
             opts.no_config,
         )
@@ -199,4 +216,77 @@ fn format_meter_footer(
     format!(
         "[exit: {exit_code} | {duration_ms}ms | tokens: {input_tokens}in/{output_tokens}out | turn: {turn} | elapsed: {elapsed_s:.1}s]"
     )
+}
+
+/// Summarize a conversation into a compact context message using the active model.
+pub async fn compact_conversation(
+    opts: &AgentOptions,
+    messages: &[Message],
+    instruction: Option<&str>,
+) -> Result<(Vec<Message>, Usage), CoreError> {
+    let non_system: Vec<&Message> = messages.iter().filter(|m| m.role != Role::System).collect();
+    if non_system.is_empty() {
+        return Err(CoreError::Usage("nothing to compact".to_string()));
+    }
+
+    let client = reqwest::Client::builder()
+        .build()
+        .map_err(|e| CoreError::Network(format!("failed to initialize HTTP client: {e}")))?;
+
+    let mut transcript = String::new();
+    for msg in &non_system {
+        let label = match msg.role {
+            Role::User => "USER",
+            Role::Assistant => "ASSISTANT",
+            Role::Tool => "TOOL",
+            Role::System => "SYSTEM",
+        };
+        if !msg.content.trim().is_empty() {
+            transcript.push_str(&format!("[{label}]\n{}\n\n", msg.content.trim()));
+        }
+        for tc in &msg.tool_calls {
+            transcript.push_str(&format!("[TOOL_CALL:{}]\n{}\n\n", tc.name, tc.arguments));
+        }
+    }
+
+    let mut prompt = String::from(
+        "Summarize the following conversation into a concise, high-signal working context so we can continue seamlessly. \
+         Preserve key decisions, exact file paths, commands/errors, current state, and open tasks. Omit fluff.",
+    );
+    if let Some(extra) = instruction
+        && !extra.trim().is_empty()
+    {
+        prompt.push_str("\n\nAdditional focus: ");
+        prompt.push_str(extra.trim());
+    }
+    prompt.push_str("\n\n---\n\n");
+    prompt.push_str(&transcript);
+
+    let req = CompletionRequest {
+        model: opts.model.clone(),
+        messages: vec![Message::user(prompt)],
+        tools: Vec::new(),
+        reasoning: opts.reasoning,
+    };
+
+    let (tx, _rx) = mpsc::unbounded_channel();
+    let output = stream_completion(&client, &opts.endpoint, &req, &tx).await?;
+    let summary = output.text.trim().to_string();
+    if summary.is_empty() {
+        return Err(CoreError::Provider("empty compaction summary".to_string()));
+    }
+
+    let mut compacted = Vec::new();
+    if let Some(sys) = messages.iter().find(|m| m.role == Role::System) {
+        compacted.push(sys.clone());
+    }
+    compacted.push(Message::user(format!(
+        "[Compacted conversation summary]\n\n{summary}"
+    )));
+    compacted.push(Message::assistant(
+        "Understood. I have the compacted context and am ready to continue.",
+        Vec::new(),
+    ));
+
+    Ok((compacted, output.usage))
 }

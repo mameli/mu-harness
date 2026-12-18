@@ -703,7 +703,7 @@ dependencies = [
 
 [[package]]
 name = "mu-cli"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "clap",
  "crossterm",
@@ -716,7 +716,7 @@ dependencies = [
 
 [[package]]
 name = "mu-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "base64 0.22.1",
  "bytes",

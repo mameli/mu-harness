@@ -39,3 +39,7 @@ pub fn auth_file_path() -> Result<PathBuf, CoreError> {
 pub fn sessions_dir() -> Result<PathBuf, CoreError> {
     Ok(data_dir()?.join("sessions"))
 }
+
+pub fn history_file_path() -> Result<PathBuf, CoreError> {
+    Ok(data_dir()?.join("history.jsonl"))
+}

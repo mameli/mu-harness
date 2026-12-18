@@ -3,8 +3,9 @@ use crossterm::event::{self, Event as TermEvent, KeyCode, KeyEvent, KeyModifiers
 use crossterm::execute;
 use crossterm::style::{Color, Print, ResetColor, SetForegroundColor};
 use crossterm::terminal::{self, Clear, ClearType};
-use mu_core::{CoreError, Event, ModelInfo, ReasoningLevel};
+use mu_core::{CoreError, Event, ModelInfo, ReasoningLevel, SessionSummary, now_unix_secs};
 use std::io::{self, Write};
+use std::process::Command;
 use tokio::sync::mpsc;
 
 pub struct StatusInfo {
@@ -68,10 +69,10 @@ pub fn print_user_echo(prompt: &str) {
 }
 
 pub fn read_inline_prompt(
-    status: &StatusInfo,
+    status: &mut StatusInfo,
     history: &[String],
 ) -> Result<PromptAction, CoreError> {
-    let _guard = RawModeGuard::enter()?;
+    let mut guard = Some(RawModeGuard::enter()?);
     let mut buf = String::new();
     let mut cursor: usize = 0; // byte offset in buf (always on char boundary)
     let mut hist_idx: Option<usize> = None;
@@ -115,6 +116,27 @@ pub fn read_inline_prompt(
                 } else {
                     ctrl_c_armed = true;
                 }
+            }
+            (KeyCode::BackTab, _) => {
+                status.reasoning = ReasoningLevel::next_in_cycle(status.reasoning);
+            }
+            (KeyCode::Tab, m) if m.contains(KeyModifiers::SHIFT) => {
+                status.reasoning = ReasoningLevel::next_in_cycle(status.reasoning);
+            }
+            (KeyCode::Char('g'), m) if m.contains(KeyModifiers::CONTROL) => {
+                clear_composer(&mut prev_rows)?;
+                drop(guard.take());
+                match edit_in_external_editor(&buf) {
+                    Ok(edited) => {
+                        buf = edited;
+                        cursor = buf.len();
+                        hist_idx = None;
+                    }
+                    Err(e) => {
+                        eprintln!("error: {e}");
+                    }
+                }
+                guard = Some(RawModeGuard::enter()?);
             }
             (KeyCode::Enter, m)
                 if m.contains(KeyModifiers::ALT) || m.contains(KeyModifiers::SHIFT) =>
@@ -638,20 +660,52 @@ pub fn pick_model_interactive(title: &str, models: &[ModelInfo]) -> Result<Strin
                 .to_string(),
         ));
     }
+    let items: Vec<(String, String)> = models
+        .iter()
+        .map(|m| (m.id.clone(), m.id.clone()))
+        .collect();
+    pick_item_interactive(title, "(no matching models)", &items)
+}
 
+pub fn pick_session_interactive(
+    title: &str,
+    sessions: &[SessionSummary],
+) -> Result<String, CoreError> {
+    if sessions.is_empty() {
+        return Err(CoreError::Usage(
+            "no saved sessions found for this directory".to_string(),
+        ));
+    }
+    let now = now_unix_secs();
+    let items: Vec<(String, String)> = sessions
+        .iter()
+        .map(|s| {
+            let age = format_relative_age(now.saturating_sub(s.updated_at));
+            let label = format!("{age:>7} · {:>2} msg · {}", s.message_count, s.preview);
+            (s.path.to_string_lossy().to_string(), label)
+        })
+        .collect();
+    pick_item_interactive(title, "(no matching sessions)", &items)
+}
+
+fn pick_item_interactive(
+    title: &str,
+    empty_msg: &str,
+    items: &[(String, String)],
+) -> Result<String, CoreError> {
     let _guard = RawModeGuard::enter()?;
     let mut filter = String::new();
     let mut selected: usize = 0;
     let mut prev_rows: u16 = 0;
 
     loop {
-        let filtered: Vec<&ModelInfo> = models
+        let needle = filter.to_ascii_lowercase();
+        let filtered: Vec<&(String, String)> = items
             .iter()
-            .filter(|m| {
-                filter.is_empty()
-                    || m.id
-                        .to_ascii_lowercase()
-                        .contains(&filter.to_ascii_lowercase())
+            .filter(|(val, label)| {
+                needle.is_empty()
+                    || label.to_ascii_lowercase().contains(&needle)
+                    || val.to_ascii_lowercase().contains(&needle)
             })
             .collect();
 
@@ -661,7 +715,7 @@ pub fn pick_model_interactive(title: &str, models: &[ModelInfo]) -> Result<Strin
             selected = filtered.len() - 1;
         }
 
-        render_picker(title, &filter, &filtered, selected, &mut prev_rows)?;
+        render_picker(title, empty_msg, &filter, &filtered, selected, &mut prev_rows)?;
 
         let ev = event::read().map_err(|e| CoreError::Io(e.to_string()))?;
         let TermEvent::Key(KeyEvent {
@@ -681,10 +735,10 @@ pub fn pick_model_interactive(title: &str, models: &[ModelInfo]) -> Result<Strin
                 return Err(CoreError::Interrupted);
             }
             (KeyCode::Enter, _) => {
-                if let Some(choice) = filtered.get(selected) {
-                    let id = choice.id.clone();
+                if let Some((val, _)) = filtered.get(selected) {
+                    let chosen = val.clone();
                     clear_composer(&mut prev_rows)?;
-                    return Ok(id);
+                    return Ok(chosen);
                 }
             }
             (KeyCode::Up, _) => {
@@ -712,8 +766,9 @@ pub fn pick_model_interactive(title: &str, models: &[ModelInfo]) -> Result<Strin
 
 fn render_picker(
     title: &str,
+    empty_msg: &str,
     filter: &str,
-    filtered: &[&ModelInfo],
+    filtered: &[&(String, String)],
     selected: usize,
     prev_rows: &mut u16,
 ) -> io::Result<()> {
@@ -753,7 +808,7 @@ fn render_picker(
         execute!(
             out,
             SetForegroundColor(Color::DarkGrey),
-            Print("  (no matching models)"),
+            Print(format!("  {empty_msg}")),
             ResetColor,
         )?;
     } else {
@@ -762,7 +817,7 @@ fn render_picker(
             .min(filtered.len().saturating_sub(MAX_PICKER_VISIBLE));
         let end = (start + MAX_PICKER_VISIBLE).min(filtered.len());
 
-        for (offset, item) in filtered[start..end].iter().enumerate() {
+        for (offset, (_, label)) in filtered[start..end].iter().enumerate() {
             let idx = start + offset;
             let is_last = idx + 1 == end && end == filtered.len();
             let suffix = if is_last { "" } else { "\r\n" };
@@ -770,11 +825,11 @@ fn render_picker(
                 execute!(
                     out,
                     SetForegroundColor(Color::Green),
-                    Print(format!("› {}{suffix}", item.id)),
+                    Print(format!("› {label}{suffix}")),
                     ResetColor,
                 )?;
             } else {
-                execute!(out, Print(format!("  {}{suffix}", item.id)))?;
+                execute!(out, Print(format!("  {label}{suffix}")))?;
             }
             if !is_last {
                 rows += 1;
@@ -793,4 +848,56 @@ fn render_picker(
 
     *prev_rows = rows;
     out.flush()
+}
+
+fn format_relative_age(secs: u64) -> String {
+    if secs < 60 {
+        format!("{secs}s ago")
+    } else if secs < 3600 {
+        format!("{}m ago", secs / 60)
+    } else if secs < 86_400 {
+        format!("{}h ago", secs / 3600)
+    } else {
+        format!("{}d ago", secs / 86_400)
+    }
+}
+
+fn edit_in_external_editor(initial: &str) -> Result<String, CoreError> {
+    let editor = std::env::var("VISUAL")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| std::env::var("EDITOR").ok().filter(|s| !s.trim().is_empty()))
+        .unwrap_or_else(|| "vi".to_string());
+
+    let path = std::env::temp_dir().join(format!(
+        "mu-edit-{}-{}.md",
+        std::process::id(),
+        now_unix_secs()
+    ));
+    std::fs::write(&path, initial)?;
+
+    let mut parts = editor.split_whitespace();
+    let bin = parts
+        .next()
+        .ok_or_else(|| CoreError::Usage("empty $EDITOR".to_string()))?;
+    let mut cmd = Command::new(bin);
+    for arg in parts {
+        cmd.arg(arg);
+    }
+    cmd.arg(&path);
+
+    let status = cmd
+        .status()
+        .map_err(|e| CoreError::Io(format!("failed to launch editor '{editor}': {e}")))?;
+
+    let content = std::fs::read_to_string(&path).unwrap_or_else(|_| initial.to_string());
+    let _ = std::fs::remove_file(&path);
+
+    if !status.success() {
+        return Err(CoreError::Io(format!(
+            "editor '{editor}' exited with status {status}"
+        )));
+    }
+
+    Ok(content.trim_end_matches(['\r', '\n']).to_string())
 }

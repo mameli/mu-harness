@@ -1,14 +1,27 @@
 use crate::auth::now_unix_secs;
 use crate::error::CoreError;
 use crate::paths;
-use crate::types::{Message, Usage};
+use crate::types::{Message, Role, Usage};
 use serde::{Deserialize, Serialize};
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::UNIX_EPOCH;
 
 static SESSION_SEQ: AtomicU64 = AtomicU64::new(1);
+
+#[derive(Debug, Clone)]
+pub struct SessionSummary {
+    pub id: String,
+    pub path: PathBuf,
+    pub cwd: String,
+    pub model: String,
+    pub created_at: u64,
+    pub updated_at: u64,
+    pub message_count: usize,
+    pub preview: String,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -21,6 +34,9 @@ pub enum SessionRecord {
     },
     Message {
         message: Message,
+    },
+    Compact {
+        messages: Vec<Message>,
     },
     Usage {
         input_tokens: u64,
@@ -159,6 +175,76 @@ impl SessionHandle {
         }
     }
 
+    /// List non-empty sessions belonging to `cwd`, sorted newest-first.
+    pub fn list_for_cwd(cwd: &Path) -> Result<Vec<SessionSummary>, CoreError> {
+        let dir = paths::sessions_dir()?;
+        if !dir.exists() {
+            return Ok(Vec::new());
+        }
+        let target_cwd = cwd.to_string_lossy().to_string();
+        let mut sessions = Vec::new();
+
+        for entry in fs::read_dir(&dir)? {
+            let entry = entry?;
+            let path = entry.path();
+            if path.extension().and_then(|e| e.to_str()) != Some("jsonl") {
+                continue;
+            }
+            let Ok(raw) = fs::read_to_string(&path) else {
+                continue;
+            };
+            let Some(first_line) = raw.lines().next() else {
+                continue;
+            };
+            let Ok(SessionRecord::Meta {
+                id,
+                cwd: meta_cwd,
+                model,
+                created_at,
+            }) = serde_json::from_str::<SessionRecord>(first_line)
+            else {
+                continue;
+            };
+            if meta_cwd != target_cwd {
+                continue;
+            }
+            let Ok(messages) = load_messages(&path) else {
+                continue;
+            };
+            if messages.is_empty() {
+                continue;
+            }
+            let updated_at = fs::metadata(&path)
+                .ok()
+                .and_then(|m| m.modified().ok())
+                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                .map(|d| d.as_secs())
+                .unwrap_or(created_at);
+
+            let preview = messages
+                .iter()
+                .find(|m| m.role == Role::User && !m.content.trim().is_empty())
+                .map(|m| summarize_preview(&m.content, 60))
+                .unwrap_or_else(|| "(empty)".to_string());
+
+            sessions.push(SessionSummary {
+                id,
+                path,
+                cwd: meta_cwd,
+                model,
+                created_at,
+                updated_at,
+                message_count: messages.len(),
+                preview,
+            });
+        }
+
+        sessions.sort_by(|a, b| {
+            (b.updated_at, b.created_at, &b.id).cmp(&(a.updated_at, a.created_at, &a.id))
+        });
+        Ok(sessions)
+    }
+
     pub fn append_messages(&mut self, messages: &[Message]) -> Result<(), CoreError> {
         if messages.is_empty() {
             return Ok(());
@@ -170,6 +256,13 @@ impl SessionHandle {
             })?;
         }
         Ok(())
+    }
+
+    pub fn append_compaction(&mut self, messages: &[Message]) -> Result<(), CoreError> {
+        self.ensure_initialized()?;
+        self.append_record(&SessionRecord::Compact {
+            messages: messages.to_vec(),
+        })
     }
 
     pub fn append_usage(&mut self, usage: &Usage) -> Result<(), CoreError> {
@@ -212,10 +305,24 @@ fn load_messages(path: &Path) -> Result<Vec<Message>, CoreError> {
         if trimmed.is_empty() {
             continue;
         }
-        if let Ok(SessionRecord::Message { message }) = serde_json::from_str::<SessionRecord>(trimmed)
-        {
-            messages.push(message);
+        match serde_json::from_str::<SessionRecord>(trimmed) {
+            Ok(SessionRecord::Message { message }) => messages.push(message),
+            Ok(SessionRecord::Compact {
+                messages: compacted,
+            }) => messages = compacted,
+            _ => {}
         }
     }
     Ok(messages)
+}
+
+fn summarize_preview(text: &str, max_chars: usize) -> String {
+    let one_line: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let count = one_line.chars().count();
+    if count <= max_chars {
+        one_line
+    } else {
+        let truncated: String = one_line.chars().take(max_chars.saturating_sub(1)).collect();
+        format!("{truncated}…")
+    }
 }

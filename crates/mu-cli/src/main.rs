@@ -4,12 +4,14 @@ use clap::error::ErrorKind;
 use clap::{Parser, Subcommand};
 use mu_core::{
     AgentOptions, AuthStore, Config, CoreError, EndpointConfig, Event, Message, ModelRef,
-    ReasoningLevel, SessionHandle, list_models, login_codex_headless, login_codex_pkce,
-    login_copilot, resolve_builtin_openrouter_endpoint, resolve_codex_endpoint,
-    resolve_copilot_endpoint, run_agent_turn,
+    ReasoningLevel, Role, SessionHandle, compact_conversation, list_models, login_codex_headless,
+    login_codex_pkce, login_copilot, resolve_builtin_openrouter_endpoint, resolve_codex_endpoint,
+    resolve_copilot_endpoint, resolve_model_fuzzy, run_agent_turn, run_bash,
 };
+use std::collections::HashSet;
 use std::io::{BufRead, IsTerminal, Read, Write};
-use std::process::ExitCode;
+use std::path::Path;
+use std::process::{Command, ExitCode, Stdio};
 use std::str::FromStr;
 use std::time::Instant;
 use tokio::sync::mpsc;
@@ -20,11 +22,11 @@ struct Cli {
     #[command(subcommand)]
     command: Option<Commands>,
 
-    /// One-shot prompt text
+    /// One-shot prompt text (exits after one turn)
     #[arg(short = 'p', long = "prompt")]
     prompt: Option<String>,
 
-    /// Explicit provider/model (e.g. openrouter/anthropic/claude-sonnet-4)
+    /// Explicit provider/model, alias, or fuzzy query (optional :reasoning suffix)
     #[arg(short = 'm', long = "model")]
     model: Option<String>,
 
@@ -35,6 +37,10 @@ struct Cli {
     /// Replace the default system prompt (prefix with @ to read from a file)
     #[arg(long = "system-prompt")]
     system_prompt: Option<String>,
+
+    /// Append text or @file contents to the system prompt (repeatable)
+    #[arg(long = "append-system-prompt")]
+    append_system_prompt: Vec<String>,
 
     /// Disable all tools and execute a single turn
     #[arg(long = "no-tools")]
@@ -57,8 +63,12 @@ struct Cli {
     bash_timeout: Option<u64>,
 
     /// Resume the most recent session for the current working directory
-    #[arg(long = "continue")]
+    #[arg(short = 'c', long = "continue")]
     continue_session: bool,
+
+    /// Pick a saved session for the current directory to resume
+    #[arg(short = 'r', long = "resume")]
+    resume_session: bool,
 
     /// Resume or create a specific JSONL session (ID or file path)
     #[arg(long = "session")]
@@ -67,6 +77,10 @@ struct Cli {
     /// Force line-oriented REPL mode even when stdin is not a TTY
     #[arg(long = "repl", hide = true)]
     repl: bool,
+
+    /// Initial prompt (supports @file references; stays interactive in a TTY)
+    #[arg(value_name = "PROMPT")]
+    initial_prompt: Vec<String>,
 }
 
 #[derive(Debug, Subcommand)]
@@ -114,6 +128,11 @@ enum AuthCommands {
         #[arg(long = "json")]
         json: bool,
     },
+    /// Print raw bearer token or API key for a provider (refreshes OAuth if expired)
+    PrintToken {
+        /// Provider name (codex, copilot, openrouter, or custom provider)
+        provider: String,
+    },
 }
 
 #[tokio::main(flavor = "current_thread")]
@@ -148,6 +167,29 @@ async fn main() -> ExitCode {
             ExitCode::from(err.exit_code() as u8)
         }
     }
+}
+
+async fn resolve_model_spec(
+    raw: &str,
+    config: &Config,
+    auth: &AuthStore,
+) -> Result<(ModelRef, Option<ReasoningLevel>), CoreError> {
+    let expanded = config.resolve_model_alias(raw);
+    let (base, suffix_reasoning) = ModelRef::split_reasoning_suffix(&expanded);
+
+    if base.contains('/') {
+        let model_ref = ModelRef::parse(base)?;
+        return Ok((model_ref, suffix_reasoning));
+    }
+
+    let models = list_models(config, auth, None).await?;
+    let Some(matched_id) = resolve_model_fuzzy(base, &models) else {
+        return Err(CoreError::Usage(format!(
+            "invalid model '{raw}' (expected <provider>/<model>, configured alias, or matching model name)"
+        )));
+    };
+    let model_ref = ModelRef::parse(&matched_id)?;
+    Ok((model_ref, suffix_reasoning))
 }
 
 async fn resolve_endpoint_for_model(
@@ -210,17 +252,21 @@ async fn run(cli: Cli) -> Result<(), CoreError> {
         },
     };
 
-    let mut model_ref = ModelRef::parse(&model_str)?;
+    let (mut model_ref, model_suffix_reasoning) =
+        resolve_model_spec(&model_str, &config, &auth).await?;
     let cli_reasoning = cli
         .reasoning
         .as_deref()
         .map(ReasoningLevel::from_str)
         .transpose()?;
-    let reasoning = cli_reasoning.or(config.default_reasoning);
+    let reasoning = cli_reasoning
+        .or(model_suffix_reasoning)
+        .or(config.default_reasoning);
     let bash_timeout_secs = cli.bash_timeout.unwrap_or_else(|| config.bash_timeout_secs());
     let cwd = std::env::current_dir()?;
 
     let system_prompt = resolve_system_prompt(cli.system_prompt.as_deref())?;
+    let append_system_prompt = resolve_append_system_prompts(&cli.append_system_prompt)?;
     let endpoint = resolve_endpoint_for_model(&config, &auth, &model_ref).await?;
 
     let (mut session_handle, mut messages): (Option<SessionHandle>, Vec<Message>) =
@@ -228,6 +274,18 @@ async fn run(cli: Cli) -> Result<(), CoreError> {
             (None, Vec::new())
         } else if let Some(ref s) = cli.session {
             let (h, msgs) = SessionHandle::open_or_create(s, &cwd, &model_ref.display())?;
+            (Some(h), msgs)
+        } else if cli.resume_session {
+            if !(stdin_is_tty && stdout_is_tty) {
+                return Err(CoreError::Usage(
+                    "--resume requires an interactive terminal (use --continue or --session <id>)"
+                        .to_string(),
+                ));
+            }
+            let sessions = SessionHandle::list_for_cwd(&cwd)?;
+            let chosen = tui::pick_session_interactive("Resume session", &sessions)?;
+            let (h, msgs) = SessionHandle::open_or_create(&chosen, &cwd, &model_ref.display())?;
+            eprintln!("resumed session {} ({} messages)", h.id, msgs.len());
             (Some(h), msgs)
         } else if cli.continue_session {
             match SessionHandle::find_latest_for_cwd(&cwd)? {
@@ -249,10 +307,17 @@ async fn run(cli: Cli) -> Result<(), CoreError> {
         model: model_ref.model.clone(),
         cwd,
         custom_system_prompt: system_prompt,
+        append_system_prompt,
         reasoning,
         no_tools: cli.no_tools,
         no_config: cli.no_config,
         bash_timeout_secs,
+    };
+
+    let positional_prompt = if cli.initial_prompt.is_empty() {
+        None
+    } else {
+        Some(cli.initial_prompt.join(" "))
     };
 
     if cli.prompt.is_none() && !cli.repl && !cli.jsonl && stdin_is_tty && stdout_is_tty {
@@ -263,6 +328,7 @@ async fn run(cli: Cli) -> Result<(), CoreError> {
             &mut session_handle,
             &mut messages,
             cli.no_session,
+            positional_prompt,
         )
         .await
     } else if cli.prompt.is_none() && (cli.repl || stdin_is_tty) {
@@ -274,10 +340,18 @@ async fn run(cli: Cli) -> Result<(), CoreError> {
             &mut messages,
             cli.no_session,
             cli.jsonl,
+            positional_prompt,
         )
         .await
     } else {
-        let user_prompt = read_user_prompt(cli.prompt)?;
+        let combined_prompt = match (cli.prompt, positional_prompt) {
+            (Some(p), Some(pos)) => Some(format!("{p}\n\n{pos}")),
+            (Some(p), None) => Some(p),
+            (None, Some(pos)) => Some(pos),
+            (None, None) => None,
+        };
+        let raw_prompt = read_user_prompt(combined_prompt)?;
+        let user_prompt = expand_at_files(&raw_prompt, &opts.cwd);
         run_single_turn(
             &opts,
             &mut session_handle,
@@ -315,12 +389,25 @@ async fn handle_slash_command(
     let mut parts = input.split_whitespace();
     let cmd = parts.next().unwrap_or("");
     let arg = parts.next();
+    let rest = input[cmd.len()..].trim();
 
     match cmd {
         "/exit" | "/quit" => Ok(SlashOutcome::Exit),
         "/help" => {
             eprintln!(
-                "Commands:\n  /model [provider/model]            Switch model (opens picker if omitted)\n  /default                           Save current model as default in config.toml\n  /reasoning <off|low|medium|high|default>  Set reasoning level\n  /clear                             Clear context & start fresh session\n  /exit                              Exit"
+                "Commands:\n  \
+                 /model [provider/model|alias|query]      Switch model (opens picker if omitted)\n  \
+                 /default                                 Save current model as default in config.toml\n  \
+                 /reasoning <off|low|medium|high|default> Set reasoning level (Shift+Tab cycles)\n  \
+                 /resume                                  Pick and resume a saved session for cwd\n  \
+                 /compact [focus]                         Summarize conversation into compact context\n  \
+                 /copy                                    Copy last assistant response to clipboard\n  \
+                 /clear                                   Clear context & start fresh session\n  \
+                 /exit                                    Exit\n\
+                 Shortcuts & syntax:\n  \
+                 Shift+Tab  Cycle reasoning level    Ctrl+G  Edit prompt in $EDITOR\n  \
+                 !cmd       Run shell & add output   !!cmd   Run shell (not added to context)\n  \
+                 @path      Attach file contents inline"
             );
             Ok(SlashOutcome::Handled)
         }
@@ -340,6 +427,58 @@ async fn handle_slash_command(
                 *session_handle = Some(SessionHandle::create_new(&opts.cwd, &model_ref.display())?);
             }
             eprintln!("context cleared");
+            Ok(SlashOutcome::Handled)
+        }
+        "/resume" => {
+            if no_session {
+                eprintln!("error: cannot resume sessions when --no-session is set");
+                return Ok(SlashOutcome::Handled);
+            }
+            if !interactive_tty {
+                eprintln!("error: /resume requires an interactive terminal");
+                return Ok(SlashOutcome::Handled);
+            }
+            let sessions = SessionHandle::list_for_cwd(&opts.cwd)?;
+            let chosen = match tui::pick_session_interactive("Resume session", &sessions) {
+                Ok(p) => p,
+                Err(CoreError::Interrupted) => return Ok(SlashOutcome::Handled),
+                Err(e) => return Err(e),
+            };
+            let (handle, loaded) =
+                SessionHandle::open_or_create(&chosen, &opts.cwd, &model_ref.display())?;
+            eprintln!("resumed session {} ({} messages)", handle.id, loaded.len());
+            *session_handle = Some(handle);
+            *messages = loaded;
+            Ok(SlashOutcome::Handled)
+        }
+        "/compact" => {
+            let before = messages.len();
+            let focus = if rest.is_empty() { None } else { Some(rest) };
+            eprintln!("compacting {before} messages...");
+            let (compacted, usage) = compact_conversation(opts, messages, focus).await?;
+            let after = compacted.len();
+            *messages = compacted;
+            if let Some(handle) = session_handle.as_mut() {
+                handle.append_compaction(messages)?;
+                handle.append_usage(&usage)?;
+            }
+            eprintln!(
+                "compacted {before} -> {after} messages ({}in/{}out tok)",
+                usage.input_tokens, usage.output_tokens
+            );
+            Ok(SlashOutcome::Handled)
+        }
+        "/copy" => {
+            let Some(last) = messages
+                .iter()
+                .rev()
+                .find(|m| m.role == Role::Assistant && !m.content.trim().is_empty())
+            else {
+                eprintln!("error: no assistant response to copy");
+                return Ok(SlashOutcome::Handled);
+            };
+            copy_to_clipboard(&last.content)?;
+            eprintln!("copied last response ({} chars)", last.content.chars().count());
             Ok(SlashOutcome::Handled)
         }
         "/reasoning" => {
@@ -364,10 +503,10 @@ async fn handle_slash_command(
             Ok(SlashOutcome::Handled)
         }
         "/model" => {
+            let auth = AuthStore::load()?;
             let chosen = match arg {
                 Some(spec) => spec.to_string(),
                 None if interactive_tty => {
-                    let auth = AuthStore::load()?;
                     let models = list_models(config, &auth, None).await?;
                     match tui::pick_model_interactive("Switch model", &models) {
                         Ok(m) => m,
@@ -380,11 +519,13 @@ async fn handle_slash_command(
                     return Ok(SlashOutcome::Handled);
                 }
             };
-            let new_ref = ModelRef::parse(&chosen)?;
-            let auth = AuthStore::load()?;
+            let (new_ref, suffix_reasoning) = resolve_model_spec(&chosen, config, &auth).await?;
             let new_ep = resolve_endpoint_for_model(config, &auth, &new_ref).await?;
             opts.endpoint = new_ep;
             opts.model = new_ref.model.clone();
+            if let Some(level) = suffix_reasoning {
+                opts.reasoning = Some(level);
+            }
             *model_ref = new_ref;
             eprintln!("model: {}", model_ref.display());
             Ok(SlashOutcome::Handled)
@@ -396,6 +537,51 @@ async fn handle_slash_command(
     }
 }
 
+async fn handle_shell_escape(
+    input: &str,
+    opts: &AgentOptions,
+    session_handle: &mut Option<SessionHandle>,
+    messages: &mut Vec<Message>,
+) -> Result<bool, CoreError> {
+    let (cmd, add_to_context) = if let Some(rest) = input.strip_prefix("!!") {
+        (rest.trim(), false)
+    } else if let Some(rest) = input.strip_prefix('!') {
+        (rest.trim(), true)
+    } else {
+        return Ok(false);
+    };
+
+    if cmd.is_empty() {
+        return Ok(true);
+    }
+
+    let res = run_bash(cmd, &opts.cwd, opts.bash_timeout_secs).await;
+    if !res.output_for_model.is_empty() {
+        eprintln!("{}", res.output_for_model.trim_end());
+    }
+    let ctx_label = if add_to_context { "added to context" } else { "local only" };
+    eprintln!(
+        "[exit: {} | {}ms | {}]",
+        res.exit_code, res.duration_ms, ctx_label
+    );
+
+    if add_to_context {
+        let mut content = format!("I ran `{cmd}` (exit {}):", res.exit_code);
+        if !res.output_for_model.is_empty() {
+            content.push_str("\n```\n");
+            content.push_str(res.output_for_model.trim_end());
+            content.push_str("\n```");
+        }
+        let msg = Message::user(content);
+        messages.push(msg.clone());
+        if let Some(handle) = session_handle.as_mut() {
+            handle.append_messages(&[msg])?;
+        }
+    }
+
+    Ok(true)
+}
+
 async fn run_interactive_tui(
     config: &mut Config,
     model_ref: &mut ModelRef,
@@ -403,6 +589,7 @@ async fn run_interactive_tui(
     session_handle: &mut Option<SessionHandle>,
     messages: &mut Vec<Message>,
     no_session: bool,
+    initial_prompt: Option<String>,
 ) -> Result<(), CoreError> {
     let mut status = tui::StatusInfo {
         model_display: model_ref.display(),
@@ -411,21 +598,51 @@ async fn run_interactive_tui(
         total_tokens: 0,
         last_elapsed_ms: None,
     };
-    let mut history: Vec<String> = Vec::new();
+    let persist_history = !opts.no_config && !no_session;
+    let mut history = load_prompt_history(persist_history);
 
     tui::print_welcome_banner(&status);
+
+    if let Some(first) = initial_prompt
+        && !first.trim().is_empty()
+    {
+        let trimmed = first.trim().to_string();
+        if history.last().map(String::as_str) != Some(trimmed.as_str()) {
+            history.push(trimmed.clone());
+            append_prompt_history(persist_history, &trimmed);
+        }
+        tui::print_user_echo(&trimmed);
+        let expanded = expand_at_files(&trimmed, &opts.cwd);
+        let started = Instant::now();
+        match run_single_turn(opts, session_handle, messages, expanded, false, !opts.no_tools, true)
+            .await
+        {
+            Ok(usage) => {
+                status.total_tokens = usage.input_tokens + usage.output_tokens;
+                status.last_elapsed_ms = Some(started.elapsed().as_millis() as u64);
+            }
+            Err(CoreError::Interrupted) => {
+                eprintln!("\n[interrupted]");
+            }
+            Err(err) => {
+                eprintln!("error: {err}");
+            }
+        }
+    }
 
     loop {
         status.model_display = model_ref.display();
         status.reasoning = opts.reasoning;
 
-        let prompt = match tui::read_inline_prompt(&status, &history)? {
+        let prompt = match tui::read_inline_prompt(&mut status, &history)? {
             tui::PromptAction::Exit => break,
             tui::PromptAction::Submit(p) => p,
         };
+        opts.reasoning = status.reasoning;
 
         if history.last().map(String::as_str) != Some(prompt.as_str()) {
             history.push(prompt.clone());
+            append_prompt_history(persist_history, &prompt);
         }
 
         match handle_slash_command(
@@ -442,7 +659,7 @@ async fn run_interactive_tui(
         {
             Ok(SlashOutcome::Exit) => break,
             Ok(SlashOutcome::Handled) => {
-                if prompt.trim() == "/clear" {
+                if prompt.trim() == "/clear" || prompt.trim() == "/resume" {
                     status.total_tokens = 0;
                     status.last_elapsed_ms = None;
                 }
@@ -455,10 +672,15 @@ async fn run_interactive_tui(
             }
         }
 
+        if handle_shell_escape(&prompt, opts, session_handle, messages).await? {
+            continue;
+        }
+
         tui::print_user_echo(&prompt);
+        let expanded = expand_at_files(&prompt, &opts.cwd);
         let started = Instant::now();
 
-        match run_single_turn(opts, session_handle, messages, prompt, false, !opts.no_tools, true)
+        match run_single_turn(opts, session_handle, messages, expanded, false, !opts.no_tools, true)
             .await
         {
             Ok(usage) => {
@@ -575,7 +797,25 @@ async fn run_plain_repl(
     messages: &mut Vec<Message>,
     no_session: bool,
     jsonl: bool,
+    initial_prompt: Option<String>,
 ) -> Result<(), CoreError> {
+    if let Some(first) = initial_prompt
+        && !first.trim().is_empty()
+    {
+        let expanded = expand_at_files(first.trim(), &opts.cwd);
+        match run_single_turn(opts, session_handle, messages, expanded, jsonl, !opts.no_tools, false)
+            .await
+        {
+            Ok(_) => {
+                if !jsonl {
+                    println!();
+                }
+            }
+            Err(CoreError::Interrupted) => eprintln!("\n[interrupted]"),
+            Err(err) => eprintln!("error: {err}"),
+        }
+    }
+
     let is_tty = std::io::stdin().is_terminal();
     let stdin = std::io::stdin();
     let mut reader = stdin.lock();
@@ -617,11 +857,16 @@ async fn run_plain_repl(
             }
         }
 
+        if handle_shell_escape(trimmed, opts, session_handle, messages).await? {
+            continue;
+        }
+
+        let expanded = expand_at_files(trimmed, &opts.cwd);
         match run_single_turn(
             opts,
             session_handle,
             messages,
-            trimmed.to_string(),
+            expanded,
             jsonl,
             !opts.no_tools,
             false,
@@ -753,6 +998,24 @@ async fn run_subcommand(cmd: Commands, no_config: bool) -> Result<(), CoreError>
                 }
                 Ok(())
             }
+            AuthCommands::PrintToken { provider } => {
+                let config = if no_config {
+                    Config::default()
+                } else {
+                    Config::load()?
+                };
+                let auth = AuthStore::load()?;
+                let dummy = ModelRef {
+                    provider: provider.clone(),
+                    model: String::new(),
+                };
+                let ep = resolve_endpoint_for_model(&config, &auth, &dummy).await?;
+                let token = ep.bearer_token.ok_or_else(|| {
+                    CoreError::Auth(format!("provider '{provider}' has no token configured"))
+                })?;
+                println!("{token}");
+                Ok(())
+            }
         },
         Commands::Models { provider, json } => {
             let config = if no_config {
@@ -786,6 +1049,163 @@ fn resolve_system_prompt(raw: Option<&str>) -> Result<Option<String>, CoreError>
         Ok(Some(content))
     } else {
         Ok(Some(s.to_string()))
+    }
+}
+
+fn resolve_append_system_prompts(items: &[String]) -> Result<Option<String>, CoreError> {
+    if items.is_empty() {
+        return Ok(None);
+    }
+    let mut parts = Vec::with_capacity(items.len());
+    for item in items {
+        if let Some(path) = item.strip_prefix('@') {
+            let content = std::fs::read_to_string(path).map_err(|e| {
+                CoreError::Usage(format!("failed to read append system prompt '{path}': {e}"))
+            })?;
+            if !content.trim().is_empty() {
+                parts.push(content.trim().to_string());
+            }
+        } else if !item.trim().is_empty() {
+            parts.push(item.trim().to_string());
+        }
+    }
+    if parts.is_empty() {
+        Ok(None)
+    } else {
+        Ok(Some(parts.join("\n\n")))
+    }
+}
+
+/// Expand `@path` tokens pointing to existing regular files by appending `<file path="...">` blocks.
+/// Leaves non-existent `@tokens` (like `@username` or decorators) untouched.
+fn expand_at_files(prompt: &str, cwd: &Path) -> String {
+    let mut attached: Vec<(String, String)> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+
+    for token in prompt.split_whitespace() {
+        let Some(raw) = token.strip_prefix('@') else {
+            continue;
+        };
+        if raw.is_empty() {
+            continue;
+        }
+        let candidates = [raw, raw.trim_end_matches([',', '.', ';', ':', '?', '!', ')', ']'])];
+        for cand in candidates {
+            if cand.is_empty() || seen.contains(cand) {
+                continue;
+            }
+            let path = if Path::new(cand).is_absolute() {
+                Path::new(cand).to_path_buf()
+            } else {
+                cwd.join(cand)
+            };
+            if path.is_file()
+                && let Ok(content) = std::fs::read_to_string(&path)
+            {
+                seen.insert(cand.to_string());
+                attached.push((cand.to_string(), content));
+                break;
+            }
+        }
+    }
+
+    if attached.is_empty() {
+        return prompt.to_string();
+    }
+
+    let mut out = prompt.to_string();
+    for (label, content) in attached {
+        out.push_str(&format!("\n\n<file path=\"{label}\">\n{content}\n</file>"));
+    }
+    out
+}
+
+fn copy_to_clipboard(text: &str) -> Result<(), CoreError> {
+    #[cfg(target_os = "macos")]
+    let candidates: &[(&str, &[&str])] = &[("pbcopy", &[])];
+    #[cfg(not(target_os = "macos"))]
+    let candidates: &[(&str, &[&str])] = &[
+        ("wl-copy", &[]),
+        ("xclip", &["-selection", "clipboard"]),
+        ("xsel", &["--clipboard", "--input"]),
+    ];
+
+    let mut last_err = String::new();
+    for (bin, args) in candidates {
+        match Command::new(bin)
+            .args(*args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+        {
+            Ok(mut child) => {
+                if let Some(mut stdin) = child.stdin.take() {
+                    stdin.write_all(text.as_bytes())?;
+                }
+                let status = child.wait()?;
+                if status.success() {
+                    return Ok(());
+                }
+                last_err = format!("{bin} exited with {status}");
+            }
+            Err(e) => {
+                last_err = format!("{bin}: {e}");
+            }
+        }
+    }
+    Err(CoreError::Io(format!(
+        "failed to copy to clipboard ({last_err})"
+    )))
+}
+
+const MAX_HISTORY_ENTRIES: usize = 200;
+
+fn load_prompt_history(enabled: bool) -> Vec<String> {
+    if !enabled {
+        return Vec::new();
+    }
+    let Ok(path) = mu_core::paths::history_file_path() else {
+        return Vec::new();
+    };
+    let Ok(raw) = std::fs::read_to_string(&path) else {
+        return Vec::new();
+    };
+    let mut items: Vec<String> = raw
+        .lines()
+        .filter_map(|line| serde_json::from_str::<String>(line).ok())
+        .collect();
+    if items.len() > MAX_HISTORY_ENTRIES {
+        items.drain(..items.len() - MAX_HISTORY_ENTRIES);
+    }
+    items
+}
+
+fn append_prompt_history(enabled: bool, entry: &str) {
+    if !enabled || entry.trim().is_empty() {
+        return;
+    }
+    let Ok(path) = mu_core::paths::history_file_path() else {
+        return;
+    };
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    if let Ok(line) = serde_json::to_string(entry)
+        && let Ok(mut f) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&path)
+    {
+        let _ = writeln!(f, "{line}");
+    }
+    // Trim history file if it grew significantly past MAX_HISTORY_ENTRIES
+    if let Ok(raw) = std::fs::read_to_string(&path) {
+        let lines: Vec<&str> = raw.lines().collect();
+        if lines.len() > MAX_HISTORY_ENTRIES + 50 {
+            let trimmed = lines[lines.len() - MAX_HISTORY_ENTRIES..].join("\n") + "\n";
+            let _ = std::fs::write(&path, trimmed);
+        }
     }
 }
 

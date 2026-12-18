@@ -31,26 +31,38 @@ mu auth login copilot --enterprise company.ghe.com  # GitHub Copilot Enterprise
 mu auth login openrouter                            # OpenRouter API key
 ```
 
-Optionally set a default model in `~/.config/mu-harness/config.toml`:
+Optionally set a default model and aliases in `~/.config/mu-harness/config.toml`:
 
 ```toml
-default_model = "copilot/claude-haiku-4.5"
+default_model = "copilot/gpt-5.6-luna"
+
+[aliases]
+fast = "copilot/gpt-5.6-luna:off"
+smart = "copilot/claude-sonnet-5.5:high"
 ```
 
 Run it:
 
 ```sh
-# Interactive inline terminal UI (native scrollback, /model, /reasoning, /clear)
+# Interactive inline terminal UI (native scrollback, persistent history)
+# Commands: /model, /default, /reasoning, /resume, /compact, /copy, /clear
+# Shortcuts: Shift+Tab (cycle reasoning), Ctrl+G ($EDITOR), !cmd / !!cmd, @file
 mu
+mu "Summarize @README.md"
 mu --continue
+mu --resume
 
 # One-shot hermetic pipe (no tools, no session, no config, plain text on stdout)
 cat transcript.txt | mu -p "Clean up punctuation" \
   --no-tools --no-session --no-config \
-  --model copilot/claude-haiku-4.5
+  --model copilot/gpt-5.6-luna:off
 
-# Discovery
+# Append instructions without replacing the base system prompt
+mu -p "Review @src/main.rs" --append-system-prompt "Be terse."
+
+# Discovery & token export
 mu auth status --json
+mu auth print-token copilot
 mu models --json
 ```
 

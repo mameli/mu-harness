@@ -21,6 +21,16 @@ impl ReasoningLevel {
             ReasoningLevel::High => "high",
         }
     }
+
+    pub fn next_in_cycle(current: Option<Self>) -> Option<Self> {
+        match current {
+            None => Some(Self::Off),
+            Some(Self::Off) => Some(Self::Low),
+            Some(Self::Low) => Some(Self::Medium),
+            Some(Self::Medium) => Some(Self::High),
+            Some(Self::High) => None,
+        }
+    }
 }
 
 impl FromStr for ReasoningLevel {
@@ -62,6 +72,25 @@ impl ModelRef {
             provider: provider.to_string(),
             model: model.to_string(),
         })
+    }
+
+    /// Split an optional trailing `:<reasoning>` suffix (only when the suffix is a valid
+    /// reasoning level: `off`, `none`, `low`, `medium`, `high`).
+    pub fn split_reasoning_suffix(spec: &str) -> (&str, Option<ReasoningLevel>) {
+        let trimmed = spec.trim();
+        if let Some((base, suffix)) = trimmed.rsplit_once(':')
+            && !base.is_empty()
+            && let Ok(level) = ReasoningLevel::from_str(suffix)
+        {
+            return (base, Some(level));
+        }
+        (trimmed, None)
+    }
+
+    pub fn parse_with_reasoning(spec: &str) -> Result<(Self, Option<ReasoningLevel>), CoreError> {
+        let (base, reasoning) = Self::split_reasoning_suffix(spec);
+        let model_ref = Self::parse(base)?;
+        Ok((model_ref, reasoning))
     }
 
     pub fn display(&self) -> String {

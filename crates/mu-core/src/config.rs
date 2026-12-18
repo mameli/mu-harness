@@ -29,6 +29,8 @@ pub struct Config {
     #[serde(default)]
     pub bash_timeout_secs: Option<u64>,
     #[serde(default)]
+    pub aliases: BTreeMap<String, String>,
+    #[serde(default)]
     pub providers: BTreeMap<String, CustomProviderConfig>,
 }
 
@@ -48,6 +50,27 @@ impl Config {
 
     pub fn bash_timeout_secs(&self) -> u64 {
         self.bash_timeout_secs.unwrap_or(DEFAULT_BASH_TIMEOUT_SECS)
+    }
+
+    /// Resolve a model alias from `[aliases]` if present.
+    /// Preserves any trailing `:<reasoning>` suffix provided by the caller,
+    /// overriding an alias's own suffix if both are present.
+    pub fn resolve_model_alias(&self, spec: &str) -> String {
+        let trimmed = spec.trim();
+        if let Some(target) = self.aliases.get(trimmed) {
+            return target.clone();
+        }
+        let (base, suffix) = crate::types::ModelRef::split_reasoning_suffix(trimmed);
+        if let Some(level) = suffix
+            && let Some(target) = self.aliases.get(base)
+        {
+            let (target_base, _) = crate::types::ModelRef::split_reasoning_suffix(target);
+            return format!(
+                "{target_base}:{}",
+                format!("{level:?}").to_ascii_lowercase()
+            );
+        }
+        trimmed.to_string()
     }
 
     pub fn save_default_model(&mut self, model: &str) -> Result<(), CoreError> {
