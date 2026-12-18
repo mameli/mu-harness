@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
-  <title>mu — Fast, minimal personal agent harness</title>
-  <meta name="description" content="A ~6 MB native Rust agent harness with ~4–7 ms cold start, a single stateless bash tool, isolated OAuth credentials, and hermetic CLI mode.">
+  <title>mu, a fast terminal agent in Rust</title>
+  <meta name="description" content="A 6 MB native Rust terminal agent with 4 to 7 ms cold start, one stateless bash tool, isolated OAuth credentials, and hermetic CLI flags.">
   <link rel="icon" href="logo.svg" type="image/svg+xml">
   <link rel="preload" href="fonts/EBGaramond-Regular.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="style.css">
@@ -36,11 +36,10 @@
   <main id="main" class="page">
     <section class="hero">
       <div class="hero-copy">
-        <h1>A fast, minimal agent harness for the terminal.</h1>
+        <h1>A fast terminal agent in Rust.</h1>
         <p class="hero-lead">
-          <code>mu</code> is a single ~6 MB Rust binary with ~4–7 ms cold start.
-          It pairs a tiny core and a single stateless <code>bash</code> tool with strict hermetic CLI flags,
-          so it works equally well for everyday interactive terminal sessions and isolated shell pipelines.
+          <code>mu</code> is a single 6 MB Rust binary that starts in 4 to 7 ms.
+          It runs with one stateless <code>bash</code> tool and hermetic CLI flags, so you can use it in an interactive terminal or inside a shell pipe.
         </p>
         <div class="hero-actions">
           <a class="button-primary" href="docs.html">Read the guide</a>
@@ -50,8 +49,8 @@
 
       <div class="name-note" aria-label="Meaning of the name mu">
         <p>
-          <strong>Why <em>mu</em> (μ)?</strong> In the Greek alphabet, <strong>μ</strong> (mu) is the twelfth letter and the international SI prefix for <em>micro</em> (10<sup>−6</sup>).
-          The name reflects the design goal: a micro agent harness — small enough in footprint, startup time, and surface area to sit unobtrusively inside your terminal or host apps, and a quiet companion to <a href="https://pi.dev/">Pi</a> (π), which inspired its hermetic CLI discipline.
+          <strong>Why mu (μ).</strong> The twelfth letter of the Greek alphabet is the SI prefix for micro, 10<sup>−6</sup>.
+          It describes a small binary, short startup time, and a single tool, and pairs with <a href="https://pi.dev/">Pi</a>, which inspired its hermetic CLI flags.
         </p>
       </div>
 
@@ -60,51 +59,51 @@
           <span>Quick start</span>
           <button class="copy-btn" type="button" data-copy="brew install mameli/mu/mu">Copy install</button>
         </div>
-        <pre class="terminal-body"><code><span class="t-comment"># Install via Homebrew (macOS &amp; Linux)</span>
+        <pre class="terminal-body"><code><span class="t-comment"># Install via Homebrew on macOS and Linux</span>
 <span class="t-prompt">$ </span>brew install mameli/mu/mu
 
-<span class="t-comment"># Sign in with your existing subscription or API key</span>
+<span class="t-comment"># Sign in with an existing subscription or API key</span>
 <span class="t-prompt">$ </span>mu auth login copilot
 
-<span class="t-comment"># Start an interactive session (native scrollback, /resume, /compact, !cmd, @file)</span>
+<span class="t-comment"># Start an interactive session</span>
 <span class="t-prompt">$ </span>mu "Summarize @README.md"
 
-<span class="t-comment"># Or run a hermetic one-shot pipe (clean stdout, zero disk writes)</span>
+<span class="t-comment"># Run a hermetic one-shot pipe with no disk writes</span>
 <span class="t-prompt">$ </span>cat transcript.txt | mu -p "Clean up punctuation" \
     --no-tools --no-session --no-config --model copilot/gpt-5.6-luna:off</code></pre>
       </div>
     </section>
 
     <section class="section">
-      <h2>Designed for speed and restraint</h2>
+      <h2>What mu includes</h2>
       <p>
-        Instead of shipping a plugin ecosystem, an MCP client, or a full-screen TUI, <code>mu</code> focuses on the primitives that matter every day.
+        <code>mu</code> leaves out plugins, MCP clients, and full-screen TUIs. It ships a small set of terminal tools and stops there.
       </p>
 
       <div class="spec-grid">
         <div class="spec-item">
           <h3>Native Rust binary</h3>
-          <p>Compiles to a single ~6 MB executable with no Node or Python runtime. Starts in ~4–7 ms on Apple Silicon and headless Linux.</p>
+          <p>Compiles to one 6 MB executable with no Node or Python runtime. Starts in 4 to 7 ms on Apple Silicon and headless Linux.</p>
         </div>
         <div class="spec-item">
-          <h3>Single stateless bash tool</h3>
-          <p>One tool covers reading, editing, searching, and running tests. Large outputs truncate cleanly and spill to a temp file so the model can inspect slices.</p>
+          <h3>One stateless bash tool</h3>
+          <p>The model reads, edits, searches, and runs tests through <code>bash</code>. Large outputs truncate inline and spill to a temporary file so the model can read slices.</p>
         </div>
         <div class="spec-item">
-          <h3>Hermetic by default when piped</h3>
-          <p>Pass <code>--no-tools --no-session --no-config</code> for deterministic, zero-disk-write runs with clean <code>stdout</code>/<code>stderr</code> separation.</p>
+          <h3>Hermetic pipe mode</h3>
+          <p>Pass <code>--no-tools --no-session --no-config</code> to write nothing to disk. The model response goes to <code>stdout</code> and logs or errors go to <code>stderr</code>.</p>
         </div>
         <div class="spec-item">
           <h3>Isolated credentials</h3>
-          <p>OAuth tokens for OpenAI Codex and GitHub Copilot (including Enterprise) live in <code>~/.config/mu-harness/auth.json</code> with <code>0600</code> permissions and never silently fall back to ambient env keys.</p>
+          <p>OAuth tokens for OpenAI Codex and GitHub Copilot, including Enterprise, live in <code>~/.config/mu-harness/auth.json</code> with <code>0600</code> permissions. OAuth providers never fall back to environment API keys.</p>
         </div>
         <div class="spec-item">
           <h3>Inline terminal UI</h3>
-          <p>Preserves your terminal's native scrollback while giving you <code>/model</code>, <code>/resume</code>, <code>/compact</code>, <code>/copy</code>, <code>Shift+Tab</code> reasoning cycling, <code>Ctrl+G</code> in <code>$EDITOR</code>, and persistent prompt history.</p>
+          <p>Keeps your terminal scrollback intact. Includes <code>/model</code>, <code>/resume</code>, <code>/compact</code>, <code>/copy</code>, <code>Shift+Tab</code> reasoning cycling, <code>Ctrl+G</code> in <code>$EDITOR</code>, and persistent prompt history.</p>
         </div>
         <div class="spec-item">
           <h3>Append-only JSONL sessions</h3>
-          <p>Every conversation is stored as plain JSONL per working directory. Resume with <code>--continue</code> or <code>--resume</code>, or compact long threads without losing history.</p>
+          <p>Stores each conversation as JSONL tagged with its working directory. Resume with <code>--continue</code> or <code>--resume</code>, or run <code>/compact</code> to summarize long threads without deleting past turns.</p>
         </div>
       </div>
     </section>
@@ -112,43 +111,43 @@
     <section class="section">
       <h2>Measured overhead</h2>
       <p>
-        Measured head-to-head on macOS (Apple Silicon) against <code>pi 1.10.0</code> using the same account, prompt, system prompt, and hermetic flags (3 runs each).
+        Measured on Apple Silicon macOS against <code>pi 1.10.0</code> using the same account, prompt, system prompt, and hermetic flags across 3 runs each.
       </p>
 
       <div tabindex="0" role="region" aria-labelledby="bench-caption" class="table-wrapper">
         <table>
-          <caption id="bench-caption">Head-to-head comparison between pi 1.10.0 and mu</caption>
+          <caption id="bench-caption">Comparison between pi 1.10.0 and mu</caption>
           <thead>
             <tr>
               <th scope="col">Metric</th>
-              <th scope="col">pi (1.10.0)</th>
+              <th scope="col">pi 1.10.0</th>
               <th scope="col">mu</th>
             </tr>
           </thead>
           <tbody>
             <tr>
               <th scope="row">Cold start (<code>--version</code>)</th>
-              <td data-label="pi (1.10.0)">184 ms</td>
-              <td data-label="mu"><strong>7 ms</strong> (~26x faster)</td>
+              <td data-label="pi 1.10.0">184 ms</td>
+              <td data-label="mu"><strong>7 ms</strong> (26x faster)</td>
             </tr>
             <tr>
               <th scope="row">Local CPU overhead per run</th>
-              <td data-label="pi (1.10.0)">~0.35 s (Node/JS)</td>
-              <td data-label="mu"><strong>~0.02 s</strong> (Rust)</td>
+              <td data-label="pi 1.10.0">0.35 s (Node/JS)</td>
+              <td data-label="mu"><strong>0.02 s</strong> (Rust)</td>
             </tr>
             <tr>
               <th scope="row">One-shot (<code>copilot/gpt-5.6-luna</code>, reasoning off)</th>
-              <td data-label="pi (1.10.0)">1.29 s avg</td>
+              <td data-label="pi 1.10.0">1.29 s avg</td>
               <td data-label="mu"><strong>0.85 s avg</strong> (-34%)</td>
             </tr>
             <tr>
-              <th scope="row">Runtime footprint</th>
-              <td data-label="pi (1.10.0)">Node.js + npm packages</td>
-              <td data-label="mu">Single binary (~6 MB)</td>
+              <th scope="row">Runtime and size</th>
+              <td data-label="pi 1.10.0">Node.js and npm packages</td>
+              <td data-label="mu">Single binary (6 MB)</td>
             </tr>
             <tr>
               <th scope="row">Hermetic isolation</th>
-              <td data-label="pi (1.10.0)">6+ flags</td>
+              <td data-label="pi 1.10.0">6+ flags</td>
               <td data-label="mu"><code>--no-tools --no-session --no-config</code></td>
             </tr>
           </tbody>
@@ -159,7 +158,7 @@
 
   <footer class="site-footer">
     <div class="footer-inner">
-      <span>mu-harness · by <a href="https://mameli.dev">Filippo Mameli</a> · MIT License</span>
+      <span>mu-harness by <a href="https://mameli.dev">Filippo Mameli</a>, MIT License</span>
       <div class="footer-links">
         <a href="docs.html">Usage guide</a>
         <a href="https://github.com/mameli/mu-harness">GitHub</a>

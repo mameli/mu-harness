@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
-  <title>Usage Guide — mu</title>
-  <meta name="description" content="Complete usage guide for mu (mu-harness): installation, OAuth login, config aliases, interactive TUI shortcuts, sessions, and hermetic CLI mode.">
+  <title>Usage guide, mu</title>
+  <meta name="description" content="Usage guide for mu: installation, OAuth login, config aliases, interactive terminal commands, sessions, and hermetic CLI flags.">
   <link rel="icon" href="logo.svg" type="image/svg+xml">
   <link rel="preload" href="fonts/EBGaramond-Regular.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="style.css">
@@ -40,22 +40,22 @@
         <ul>
           <li><a href="#install">Installation</a></li>
           <li><a href="#auth">Authentication</a></li>
-          <li><a href="#config">Configuration &amp; aliases</a></li>
-          <li><a href="#interactive">Interactive TUI</a></li>
-          <li><a href="#sessions">Sessions &amp; compaction</a></li>
-          <li><a href="#cli">One-shot &amp; hermetic CLI</a></li>
-          <li><a href="#reference">Flags &amp; exit codes</a></li>
+          <li><a href="#config">Configuration and aliases</a></li>
+          <li><a href="#interactive">Interactive terminal UI</a></li>
+          <li><a href="#sessions">Sessions and compaction</a></li>
+          <li><a href="#cli">One-shot and hermetic CLI</a></li>
+          <li><a href="#reference">Flags and exit codes</a></li>
         </ul>
       </aside>
 
       <article class="docs-content">
         <h1>Usage guide</h1>
         <p class="docs-intro">
-          Everything you need to install, configure, and use <code>mu</code> both interactively in your terminal and inside shell scripts or host applications.
+          Install, configure, and run <code>mu</code> in an interactive terminal, a shell script, or a host application.
         </p>
 
         <h2 id="install">Installation</h2>
-        <p>Install a prebuilt native binary via Homebrew on macOS or Linux:</p>
+        <p>Install a prebuilt binary with Homebrew on macOS or Linux:</p>
         <div class="code-block">
           <button class="copy-btn" type="button" data-copy="brew install mameli/mu/mu">Copy</button>
           <pre><code>brew install mameli/mu/mu</code></pre>
@@ -69,8 +69,8 @@
 
         <h2 id="auth">Authentication</h2>
         <p>
-          Credentials are stored in an isolated <code>~/.config/mu-harness/auth.json</code> file with <code>0600</code> permissions.
-          OAuth providers (<code>codex</code> and <code>copilot</code>) never silently fall back to ambient environment variables like <code>OPENAI_API_KEY</code> or <code>GITHUB_TOKEN</code>.
+          <code>mu</code> saves credentials in <code>~/.config/mu-harness/auth.json</code> with <code>0600</code> permissions.
+          The OAuth providers, <code>codex</code> and <code>copilot</code>, never fall back to environment variables such as <code>OPENAI_API_KEY</code> or <code>GITHUB_TOKEN</code>.
         </p>
 
         <div class="code-block">
@@ -81,7 +81,7 @@ mu auth login openrouter">Copy</button>
           <pre><code># OpenAI / ChatGPT Codex OAuth (PKCE; add --device on headless servers)
 mu auth login codex
 
-# GitHub Copilot Device Flow (and GitHub Enterprise)
+# GitHub Copilot Device Flow and GitHub Enterprise
 mu auth login copilot
 mu auth login copilot --enterprise company.ghe.com
 
@@ -94,15 +94,15 @@ mu auth login openrouter</code></pre>
           <button class="copy-btn" type="button" data-copy="mu auth status --json
 mu auth print-token copilot
 mu auth logout copilot">Copy</button>
-          <pre><code>mu auth status --json          # Local status check (no network call)
-mu auth print-token copilot    # Prints raw token on stdout (refreshes OAuth if expired)
+          <pre><code>mu auth status --json          # Check local auth state with no network call
+mu auth print-token copilot    # Print raw token to stdout and refresh OAuth if expired
 mu auth logout copilot         # Remove stored credentials</code></pre>
         </div>
 
-        <h2 id="config">Configuration &amp; aliases</h2>
+        <h2 id="config">Configuration and aliases</h2>
         <p>
-          On first interactive launch without a default model, <code>mu</code> opens a model picker and saves your choice to <code>~/.config/mu-harness/config.toml</code>.
-          You can also edit the file directly to define model aliases, default reasoning, or custom OpenAI-compatible endpoints (Ollama, MLX, llama.cpp, Groq, etc.).
+          When you start <code>mu</code> interactively without a default model, it opens a model picker and writes your choice to <code>~/.config/mu-harness/config.toml</code>.
+          You can edit that file to set model aliases, default reasoning effort, or custom OpenAI-compatible endpoints such as Ollama, MLX, llama.cpp, or Groq:
         </p>
 
         <div class="code-block">
@@ -130,21 +130,21 @@ base_url = "http://127.0.0.1:11434/v1"
 wire = "openai-chat-completions"</code></pre>
         </div>
 
-        <h3>Model shorthand &amp; fuzzy matching</h3>
-        <p>You can pass a reasoning level directly after <code>:</code> or use a short fuzzy query instead of the full <code>provider/model</code> string:</p>
+        <h3>Model shorthand and fuzzy matching</h3>
+        <p>Append a reasoning level after <code>:</code> or pass a short fuzzy query instead of the full <code>provider/model</code> string:</p>
         <div class="code-block">
           <button class="copy-btn" type="button" data-copy="mu -m copilot/gpt-5.6-luna:high
 mu -m fast
 mu -m sonnet-5.5:low">Copy</button>
-          <pre><code>mu -m copilot/gpt-5.6-luna:high   # Explicit provider/model + reasoning suffix
+          <pre><code>mu -m copilot/gpt-5.6-luna:high   # Explicit provider/model and reasoning suffix
 mu -m fast                        # Configured alias from [aliases]
 mu -m sonnet-5.5:low              # Fuzzy match against available models</code></pre>
         </div>
 
-        <h2 id="interactive">Interactive TUI</h2>
+        <h2 id="interactive">Interactive terminal UI</h2>
         <p>
-          Running <code>mu</code> in a terminal starts the inline UI, which preserves native terminal scrollback and remembers up to 200 prompts in persistent history.
-          Pass a positional prompt to run the first turn immediately and stay in the session:
+          Running <code>mu</code> in a terminal opens the inline composer. It keeps native terminal scrollback and stores up to 200 prompts in persistent history.
+          Pass a positional prompt to run the first turn and stay in the session:
         </p>
 
         <div class="code-block">
@@ -155,7 +155,7 @@ mu -m sonnet-5.5:low              # Fuzzy match against available models</code><
         <h3>Slash commands</h3>
         <div tabindex="0" role="region" aria-labelledby="slash-caption" class="table-wrapper">
           <table>
-            <caption id="slash-caption">Available interactive slash commands</caption>
+            <caption id="slash-caption">Interactive slash commands</caption>
             <thead>
               <tr>
                 <th scope="col">Command</th>
@@ -165,7 +165,7 @@ mu -m sonnet-5.5:low              # Fuzzy match against available models</code><
             <tbody>
               <tr>
                 <th scope="row"><code>/model [spec]</code></th>
-                <td data-label="Action">Switch model (supports aliases, fuzzy queries, and <code>:reasoning</code>; opens interactive picker if omitted).</td>
+                <td data-label="Action">Switch the active model. Supports aliases, fuzzy queries, and <code>:reasoning</code>, or opens the picker when omitted.</td>
               </tr>
               <tr>
                 <th scope="row"><code>/default</code></th>
@@ -181,7 +181,7 @@ mu -m sonnet-5.5:low              # Fuzzy match against available models</code><
               </tr>
               <tr>
                 <th scope="row"><code>/compact [focus]</code></th>
-                <td data-label="Action">Summarize the conversation into a compact working context and persist it to the session log.</td>
+                <td data-label="Action">Summarize the conversation into a compact context message and append it to the session file.</td>
               </tr>
               <tr>
                 <th scope="row"><code>/copy</code></th>
@@ -189,29 +189,29 @@ mu -m sonnet-5.5:low              # Fuzzy match against available models</code><
               </tr>
               <tr>
                 <th scope="row"><code>/clear</code></th>
-                <td data-label="Action">Clear conversation context and start a fresh session.</td>
+                <td data-label="Action">Clear the conversation and start a new session.</td>
               </tr>
               <tr>
                 <th scope="row"><code>/exit</code></th>
-                <td data-label="Action">Exit <code>mu</code> (also <code>/quit</code> or <code>Ctrl+D</code>).</td>
+                <td data-label="Action">Exit <code>mu</code>. You can also use <code>/quit</code> or <code>Ctrl+D</code>.</td>
               </tr>
             </tbody>
           </table>
         </div>
 
-        <h3>Keyboard shortcuts &amp; inline syntax</h3>
+        <h3>Keyboard shortcuts and inline syntax</h3>
         <ul>
-          <li><code>Shift+Tab</code> cycles the reasoning level live in the composer without losing your draft.</li>
-          <li><code>Ctrl+G</code> opens the current draft in <code>$VISUAL</code> or <code>$EDITOR</code> (fallback <code>vi</code>) and loads it back on save.</li>
-          <li><code>Shift+Enter</code>, <code>Alt+Enter</code>, or <code>Ctrl+J</code> inserts a newline; <code>↑</code> / <code>↓</code> navigates persistent history.</li>
-          <li><code>!cmd</code> runs a shell command and adds its output to the model context; <code>!!cmd</code> runs locally without adding to context.</li>
-          <li><code>@path</code> attaches the contents of any existing file inline in your prompt (non-file <code>@tokens</code> are left untouched).</li>
+          <li><code>Shift+Tab</code> cycles the reasoning level in the composer while keeping your draft.</li>
+          <li><code>Ctrl+G</code> opens the draft in <code>$VISUAL</code> or <code>$EDITOR</code>, falling back to <code>vi</code>, and reloads the edited text on save.</li>
+          <li><code>Shift+Enter</code>, <code>Alt+Enter</code>, or <code>Ctrl+J</code> inserts a newline. Up and Down arrows navigate persistent history.</li>
+          <li><code>!cmd</code> runs a shell command and appends its output to the model context. <code>!!cmd</code> runs the command locally without adding it to context.</li>
+          <li><code>@path</code> attaches the contents of an existing file inline in your prompt. Tokens that do not match a file stay unchanged.</li>
         </ul>
 
-        <h2 id="sessions">Sessions &amp; compaction</h2>
+        <h2 id="sessions">Sessions and compaction</h2>
         <p>
-          By default, conversations are appended to JSONL files under <code>~/.local/share/mu-harness/sessions/</code>, tagged with the working directory.
-          Empty sessions are never written to disk.
+          <code>mu</code> appends each conversation to a JSONL file under <code>~/.local/share/mu-harness/sessions/</code>, tagged with the working directory.
+          Empty sessions are not written to disk.
         </p>
 
         <div class="code-block">
@@ -219,18 +219,18 @@ mu -m sonnet-5.5:low              # Fuzzy match against available models</code><
 mu --resume
 mu --session my-refactor">Copy</button>
           <pre><code>mu --continue              # Resume the latest session for the current directory
-mu --resume                # Open interactive session picker (-r)
+mu --resume                # Open the interactive session picker (-r)
 mu --session my-refactor   # Open or create a named session ID or file path</code></pre>
         </div>
 
         <p>
-          When a session grows long, run <code>/compact</code> (optionally with a focus note such as <code>/compact keep failing tests</code>).
-          <code>mu</code> writes an append-only <code>compact</code> record to the JSONL file so original turns remain preserved on disk while future turns and <code>--continue</code> load the compact summary.
+          When a session gets long, run <code>/compact</code> with an optional focus note such as <code>/compact keep failing tests</code>.
+          <code>mu</code> appends a <code>compact</code> record to the JSONL file. Past turns stay on disk, while new turns and <code>--continue</code> load the summary.
         </p>
 
-        <h2 id="cli">One-shot &amp; hermetic CLI</h2>
+        <h2 id="cli">One-shot and hermetic CLI</h2>
         <p>
-          For scripts, shell pipelines, and host apps (such as Dimmela or Takku), combine <code>-p</code> or piped <code>stdin</code> with the three hermetic flags:
+          For scripts, shell pipelines, and host apps such as Dimmela or Takku, combine <code>-p</code> or piped <code>stdin</code> with the three hermetic flags:
         </p>
 
         <div class="code-block">
@@ -243,14 +243,14 @@ mu --session my-refactor   # Open or create a named session ID or file path</cod
         </div>
 
         <p>
-          In one-shot mode, <code>stdout</code> contains <strong>only</strong> the streamed model response. Tool traces, meters, and single-line errors go exclusively to <code>stderr</code>.
+          In one-shot mode, <code>stdout</code> receives only the streamed model response. Tool traces, meters, and single-line errors go to <code>stderr</code>.
           Pass <code>--jsonl</code> to emit typed JSONL events on <code>stdout</code> instead.
         </p>
 
-        <h3>System prompts &amp; AGENTS.md</h3>
+        <h3>System prompts and AGENTS.md</h3>
         <p>
-          In agent mode (when neither <code>--no-tools</code> nor <code>--no-config</code> is set), <code>mu</code> automatically includes <code>AGENTS.md</code> from the current working directory.
-          Use <code>--system-prompt</code> to replace the built-in system prompt, or <code>--append-system-prompt</code> (repeatable) to add extra rules without losing it:
+          When neither <code>--no-tools</code> nor <code>--no-config</code> is set, <code>mu</code> loads <code>AGENTS.md</code> from the current working directory.
+          Use <code>--system-prompt</code> to replace the default system prompt, or repeat <code>--append-system-prompt</code> to add instructions after it:
         </p>
 
         <div class="code-block">
@@ -260,7 +260,7 @@ mu --session my-refactor   # Open or create a named session ID or file path</cod
   --append-system-prompt @rules.md</code></pre>
         </div>
 
-        <h2 id="reference">Flags &amp; exit codes</h2>
+        <h2 id="reference">Flags and exit codes</h2>
         <div tabindex="0" role="region" aria-labelledby="flags-caption" class="table-wrapper">
           <table>
             <caption id="flags-caption">CLI flags reference</caption>
@@ -273,35 +273,35 @@ mu --session my-refactor   # Open or create a named session ID or file path</cod
             <tbody>
               <tr>
                 <th scope="row"><code>-p, --prompt &lt;TEXT&gt;</code></th>
-                <td data-label="Description">Run a single turn and exit. Combined with piped <code>stdin</code> when present.</td>
+                <td data-label="Description">Run a single turn and exit. Appends piped <code>stdin</code> when present.</td>
               </tr>
               <tr>
                 <th scope="row"><code>-m, --model &lt;SPEC&gt;</code></th>
-                <td data-label="Description"><code>provider/model</code>, alias, or fuzzy query, with optional <code>:off|low|medium|high</code> suffix.</td>
+                <td data-label="Description"><code>provider/model</code>, alias, or fuzzy query, with an optional <code>:off|low|medium|high</code> suffix.</td>
               </tr>
               <tr>
                 <th scope="row"><code>--reasoning &lt;LEVEL&gt;</code></th>
-                <td data-label="Description">Explicit reasoning effort (<code>off</code>, <code>low</code>, <code>medium</code>, <code>high</code>). Overrides model suffix and config default.</td>
+                <td data-label="Description">Reasoning effort: <code>off</code>, <code>low</code>, <code>medium</code>, or <code>high</code>. Overrides the model suffix and config default.</td>
               </tr>
               <tr>
                 <th scope="row"><code>--system-prompt &lt;TEXT|@FILE&gt;</code></th>
-                <td data-label="Description">Replace the default system prompt. Prefix with <code>@</code> to load from a file.</td>
+                <td data-label="Description">Replace the default system prompt. Prefix with <code>@</code> to read from a file.</td>
               </tr>
               <tr>
                 <th scope="row"><code>--append-system-prompt &lt;TEXT|@FILE&gt;</code></th>
-                <td data-label="Description">Append text or file contents to the system prompt (repeatable).</td>
+                <td data-label="Description">Append text or file contents to the system prompt. Can be passed multiple times.</td>
               </tr>
               <tr>
                 <th scope="row"><code>--no-tools</code></th>
-                <td data-label="Description">Disable the <code>bash</code> tool and run a single completion turn.</td>
+                <td data-label="Description">Disable the <code>bash</code> tool and run one completion turn.</td>
               </tr>
               <tr>
                 <th scope="row"><code>--no-session</code></th>
-                <td data-label="Description">Keep state strictly in memory; read and write no session or history files.</td>
+                <td data-label="Description">Keep state in memory. Reads and writes no session or history files.</td>
               </tr>
               <tr>
                 <th scope="row"><code>--no-config</code></th>
-                <td data-label="Description">Ignore <code>config.toml</code> and <code>AGENTS.md</code>; requires <code>--model</code>.</td>
+                <td data-label="Description">Ignore <code>config.toml</code> and <code>AGENTS.md</code>. Requires <code>--model</code>.</td>
               </tr>
               <tr>
                 <th scope="row"><code>-c, --continue</code> / <code>-r, --resume</code></th>
@@ -313,7 +313,7 @@ mu --session my-refactor   # Open or create a named session ID or file path</cod
               </tr>
               <tr>
                 <th scope="row"><code>--bash-timeout &lt;SECS&gt;</code></th>
-                <td data-label="Description">Override the per-command <code>bash</code> timeout (default: 60s).</td>
+                <td data-label="Description">Override the per-command <code>bash</code> timeout. Default is 60 seconds.</td>
               </tr>
             </tbody>
           </table>
@@ -321,11 +321,11 @@ mu --session my-refactor   # Open or create a named session ID or file path</cod
 
         <h3>Exit codes</h3>
         <ul>
-          <li><code>0</code> — Success.</li>
-          <li><code>1</code> — Runtime, network, or provider API error.</li>
-          <li><code>2</code> — CLI usage error, invalid flags, or malformed <code>config.toml</code>.</li>
-          <li><code>3</code> — Missing, expired, or rejected authentication.</li>
-          <li><code>130</code> — Interrupted by <code>Ctrl+C</code> (<code>SIGINT</code>).</li>
+          <li><code>0</code>: Success.</li>
+          <li><code>1</code>: Runtime, network, or provider API error.</li>
+          <li><code>2</code>: CLI usage error, invalid flags, or malformed <code>config.toml</code>.</li>
+          <li><code>3</code>: Missing, expired, or rejected authentication.</li>
+          <li><code>130</code>: Interrupted by <code>Ctrl+C</code>, <code>SIGINT</code>.</li>
         </ul>
       </article>
     </div>
@@ -333,7 +333,7 @@ mu --session my-refactor   # Open or create a named session ID or file path</cod
 
   <footer class="site-footer">
     <div class="footer-inner">
-      <span>mu-harness · by <a href="https://mameli.dev">Filippo Mameli</a> · MIT License</span>
+      <span>mu-harness by <a href="https://mameli.dev">Filippo Mameli</a>, MIT License</span>
       <div class="footer-links">
         <a href="index.html">Home</a>
         <a href="https://github.com/mameli/mu-harness">GitHub</a>
