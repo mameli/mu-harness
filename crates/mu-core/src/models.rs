@@ -3,8 +3,11 @@ use crate::config::Config;
 use crate::error::CoreError;
 use crate::oauth_codex::resolve_codex_endpoint;
 use crate::oauth_copilot::resolve_copilot_endpoint;
+use futures_util::future::join_all;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::future::Future;
+use std::pin::Pin;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ModelInfo {
@@ -59,30 +62,35 @@ pub async fn list_models(
         .build()
         .map_err(|e| CoreError::Network(format!("failed to initialize HTTP client: {e}")))?;
 
-    let mut out = Vec::new();
-
     let include = |name: &str| provider_filter.is_none_or(|f| f == name);
+    let mut tasks: Vec<Pin<Box<dyn Future<Output = Vec<ModelInfo>> + '_>>> = Vec::new();
 
     if include("codex") && auth.providers.contains_key("codex") {
-        let fetched = match resolve_codex_endpoint().await {
-            Ok(ep) => fetch_codex_models(&client, &ep).await.ok(),
-            Err(_) => None,
-        };
-        match fetched {
-            Some(models) if !models.is_empty() => out.extend(models),
-            _ => out.extend(static_codex_models()),
-        }
+        let client_ref = &client;
+        tasks.push(Box::pin(async move {
+            let fetched = match resolve_codex_endpoint().await {
+                Ok(ep) => fetch_codex_models(client_ref, &ep).await.ok(),
+                Err(_) => None,
+            };
+            match fetched {
+                Some(models) if !models.is_empty() => models,
+                _ => static_codex_models(),
+            }
+        }));
     }
 
     if include("copilot") && auth.providers.contains_key("copilot") {
-        let fetched = match resolve_copilot_endpoint(None).await {
-            Ok(ep) => fetch_copilot_models(&client, &ep).await.ok(),
-            Err(_) => None,
-        };
-        match fetched {
-            Some(models) if !models.is_empty() => out.extend(models),
-            _ => out.extend(static_copilot_models()),
-        }
+        let client_ref = &client;
+        tasks.push(Box::pin(async move {
+            let fetched = match resolve_copilot_endpoint(None).await {
+                Ok(ep) => fetch_copilot_models(client_ref, &ep).await.ok(),
+                Err(_) => None,
+            };
+            match fetched {
+                Some(models) if !models.is_empty() => models,
+                _ => static_copilot_models(),
+            }
+        }));
     }
 
     if include("openrouter") {
@@ -94,10 +102,12 @@ pub async fn list_models(
         if let Some(api_key) = key {
             let base = std::env::var("MU_OPENROUTER_BASE_URL")
                 .unwrap_or_else(|_| "https://openrouter.ai/api/v1".to_string());
-            if let Ok(models) = fetch_openai_models(&client, &base, Some(&api_key), "openrouter").await
-            {
-                out.extend(models);
-            }
+            let client_ref = &client;
+            tasks.push(Box::pin(async move {
+                fetch_openai_models(client_ref, &base, Some(&api_key), "openrouter")
+                    .await
+                    .unwrap_or_default()
+            }));
         }
     }
 
@@ -111,9 +121,19 @@ pub async fn list_models(
                 .and_then(|e| std::env::var(e).ok())
                 .filter(|s| !s.trim().is_empty())
         });
-        if let Ok(models) = fetch_openai_models(&client, &p.base_url, key.as_deref(), name).await {
-            out.extend(models);
-        }
+        let base_url = p.base_url.as_str();
+        let provider_name = name.as_str();
+        let client_ref = &client;
+        tasks.push(Box::pin(async move {
+            fetch_openai_models(client_ref, base_url, key.as_deref(), provider_name)
+                .await
+                .unwrap_or_default()
+        }));
+    }
+
+    let mut out = Vec::new();
+    for batch in join_all(tasks).await {
+        out.extend(batch);
     }
 
     Ok(out)

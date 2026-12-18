@@ -4,8 +4,21 @@ use crate::provider::{CompletionRequest, EndpointConfig, stream_completion};
 use crate::shell::{bash_tool_definition, run_bash};
 use crate::types::{Message, ReasoningLevel, Role, Usage};
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::time::Instant;
 use tokio::sync::mpsc;
+
+fn shared_http_client() -> Result<&'static reqwest::Client, CoreError> {
+    static CLIENT: OnceLock<Result<reqwest::Client, String>> = OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            reqwest::Client::builder()
+                .build()
+                .map_err(|e| format!("failed to initialize HTTP client: {e}"))
+        })
+        .as_ref()
+        .map_err(|e| CoreError::Network(e.clone()))
+}
 
 pub struct AgentOptions {
     pub endpoint: EndpointConfig,
@@ -83,9 +96,7 @@ pub async fn run_agent_turn(
     user_prompt: String,
     events: &mpsc::UnboundedSender<Event>,
 ) -> Result<Usage, CoreError> {
-    let client = reqwest::Client::builder()
-        .build()
-        .map_err(|e| CoreError::Network(format!("failed to initialize HTTP client: {e}")))?;
+    let client = shared_http_client()?;
 
     if messages.is_empty()
         && let Some(sys) = build_system_prompt(
@@ -114,13 +125,13 @@ pub async fn run_agent_turn(
     loop {
         turn += 1;
         let request = CompletionRequest {
-            model: opts.model.clone(),
-            messages: messages.clone(),
-            tools: tools.clone(),
+            model: &opts.model,
+            messages,
+            tools: &tools,
             reasoning: opts.reasoning,
         };
 
-        let output = stream_completion(&client, &opts.endpoint, &request, events).await?;
+        let output = stream_completion(client, &opts.endpoint, &request, events).await?;
         total_usage.input_tokens = output.usage.input_tokens;
         total_usage.output_tokens += output.usage.output_tokens;
 
@@ -228,9 +239,7 @@ pub async fn compact_conversation(
         return Err(CoreError::Usage("nothing to compact".to_string()));
     }
 
-    let client = reqwest::Client::builder()
-        .build()
-        .map_err(|e| CoreError::Network(format!("failed to initialize HTTP client: {e}")))?;
+    let client = shared_http_client()?;
 
     let mut transcript = String::new();
     for msg in &non_system {
@@ -261,15 +270,16 @@ pub async fn compact_conversation(
     prompt.push_str("\n\n---\n\n");
     prompt.push_str(&transcript);
 
+    let req_messages = [Message::user(prompt)];
     let req = CompletionRequest {
-        model: opts.model.clone(),
-        messages: vec![Message::user(prompt)],
-        tools: Vec::new(),
+        model: &opts.model,
+        messages: &req_messages,
+        tools: &[],
         reasoning: opts.reasoning,
     };
 
     let (tx, _rx) = mpsc::unbounded_channel();
-    let output = stream_completion(&client, &opts.endpoint, &req, &tx).await?;
+    let output = stream_completion(client, &opts.endpoint, &req, &tx).await?;
     let summary = output.text.trim().to_string();
     if summary.is_empty() {
         return Err(CoreError::Provider("empty compaction summary".to_string()));

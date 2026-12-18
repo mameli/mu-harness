@@ -24,11 +24,11 @@ pub struct EndpointConfig {
     pub is_openrouter: bool,
 }
 
-#[derive(Debug, Clone)]
-pub struct CompletionRequest {
-    pub model: String,
-    pub messages: Vec<Message>,
-    pub tools: Vec<ToolDefinition>,
+#[derive(Debug, Clone, Copy)]
+pub struct CompletionRequest<'a> {
+    pub model: &'a str,
+    pub messages: &'a [Message],
+    pub tools: &'a [ToolDefinition],
     pub reasoning: Option<ReasoningLevel>,
 }
 
@@ -43,7 +43,7 @@ pub struct TurnOutput {
 pub async fn stream_completion(
     client: &reqwest::Client,
     endpoint: &EndpointConfig,
-    request: &CompletionRequest,
+    request: &CompletionRequest<'_>,
     events: &mpsc::UnboundedSender<Event>,
 ) -> Result<TurnOutput, CoreError> {
     match endpoint.wire {

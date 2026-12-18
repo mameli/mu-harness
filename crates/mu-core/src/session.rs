@@ -3,8 +3,8 @@ use crate::error::CoreError;
 use crate::paths;
 use crate::types::{Message, Role, Usage};
 use serde::{Deserialize, Serialize};
-use std::fs::{self, OpenOptions};
-use std::io::Write;
+use std::fs::{self, File, OpenOptions};
+use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::UNIX_EPOCH;
@@ -131,6 +131,8 @@ impl SessionHandle {
     }
 
     /// List non-empty sessions belonging to `cwd`, sorted newest-first.
+    /// Reads only line 1 (`Meta`) to filter out other directories, then scans matching
+    /// files line-by-line with `BufReader` without materializing full message histories.
     pub fn list_for_cwd(cwd: &Path) -> Result<Vec<SessionSummary>, CoreError> {
         let dir = paths::sessions_dir()?;
         if !dir.exists() {
@@ -138,6 +140,7 @@ impl SessionHandle {
         }
         let target_cwd = cwd.to_string_lossy().to_string();
         let mut sessions = Vec::new();
+        let mut line = String::new();
 
         for entry in fs::read_dir(&dir)? {
             let entry = entry?;
@@ -145,42 +148,76 @@ impl SessionHandle {
             if path.extension().and_then(|e| e.to_str()) != Some("jsonl") {
                 continue;
             }
-            let Ok(raw) = fs::read_to_string(&path) else {
+            let Ok(file) = File::open(&path) else {
                 continue;
             };
-            let Some(first_line) = raw.lines().next() else {
+            let mut reader = BufReader::new(file);
+
+            line.clear();
+            let Ok(n) = reader.read_line(&mut line) else {
                 continue;
             };
+            if n == 0 {
+                continue;
+            }
             let Ok(SessionRecord::Meta {
                 id,
                 cwd: meta_cwd,
                 model,
                 created_at,
-            }) = serde_json::from_str::<SessionRecord>(first_line)
+            }) = serde_json::from_str::<SessionRecord>(line.trim())
             else {
                 continue;
             };
             if meta_cwd != target_cwd {
                 continue;
             }
-            let Ok(messages) = load_messages(&path) else {
-                continue;
-            };
-            if messages.is_empty() {
+
+            let mut message_count: usize = 0;
+            let mut preview: Option<String> = None;
+
+            loop {
+                line.clear();
+                match reader.read_line(&mut line) {
+                    Ok(0) | Err(_) => break,
+                    Ok(_) => {
+                        let trimmed = line.trim();
+                        if trimmed.is_empty() {
+                            continue;
+                        }
+                        match serde_json::from_str::<SessionRecord>(trimmed) {
+                            Ok(SessionRecord::Message { message }) => {
+                                message_count += 1;
+                                if preview.is_none()
+                                    && message.role == Role::User
+                                    && !message.content.trim().is_empty()
+                                {
+                                    preview = Some(summarize_preview(&message.content, 60));
+                                }
+                            }
+                            Ok(SessionRecord::Compact { messages }) => {
+                                message_count = messages.len();
+                                preview = messages
+                                    .iter()
+                                    .find(|m| m.role == Role::User && !m.content.trim().is_empty())
+                                    .map(|m| summarize_preview(&m.content, 60));
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+            }
+
+            if message_count == 0 {
                 continue;
             }
+
             let updated_at = fs::metadata(&path)
                 .ok()
                 .and_then(|m| m.modified().ok())
                 .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
                 .map(|d| d.as_secs())
                 .unwrap_or(created_at);
-
-            let preview = messages
-                .iter()
-                .find(|m| m.role == Role::User && !m.content.trim().is_empty())
-                .map(|m| summarize_preview(&m.content, 60))
-                .unwrap_or_else(|| "(empty)".to_string());
 
             sessions.push(SessionSummary {
                 id,
@@ -189,8 +226,8 @@ impl SessionHandle {
                 model,
                 created_at,
                 updated_at,
-                message_count: messages.len(),
-                preview,
+                message_count,
+                preview: preview.unwrap_or_else(|| "(empty)".to_string()),
             });
         }
 
@@ -253,9 +290,16 @@ impl SessionHandle {
 }
 
 fn load_messages(path: &Path) -> Result<Vec<Message>, CoreError> {
-    let raw = fs::read_to_string(path)?;
+    let file = File::open(path)?;
+    let mut reader = BufReader::new(file);
+    let mut line = String::new();
     let mut messages = Vec::new();
-    for line in raw.lines() {
+    loop {
+        line.clear();
+        let n = reader.read_line(&mut line)?;
+        if n == 0 {
+            break;
+        }
         let trimmed = line.trim();
         if trimmed.is_empty() {
             continue;

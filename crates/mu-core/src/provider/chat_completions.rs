@@ -17,7 +17,7 @@ struct PendingToolCall {
 pub async fn stream_chat_completions(
     client: &reqwest::Client,
     endpoint: &EndpointConfig,
-    request: &CompletionRequest,
+    request: &CompletionRequest<'_>,
     events: &mpsc::UnboundedSender<Event>,
 ) -> Result<TurnOutput, CoreError> {
     let url = format!(
@@ -91,17 +91,21 @@ pub async fn stream_chat_completions(
     let mut usage = Usage::default();
 
     let mut stream = response.bytes_stream();
-    let mut buffer = String::new();
+    let mut buffer: Vec<u8> = Vec::new();
 
     while let Some(chunk) = stream.next().await {
         let bytes = chunk.map_err(|e| CoreError::Network(format!("stream read error: {e}")))?;
-        let chunk_str = std::str::from_utf8(&bytes)
-            .map_err(|e| CoreError::Provider(format!("invalid UTF-8 in SSE stream: {e}")))?;
-        buffer.push_str(chunk_str);
+        buffer.extend_from_slice(&bytes);
 
-        while let Some(newline_idx) = buffer.find('\n') {
-            let line = buffer[..newline_idx].trim_end_matches('\r').to_string();
-            buffer.drain(..=newline_idx);
+        let mut start = 0;
+        while let Some(rel_nl) = buffer[start..].iter().position(|&b| b == b'\n') {
+            let nl = start + rel_nl;
+            let raw_line = &buffer[start..nl];
+            start = nl + 1;
+
+            let line = std::str::from_utf8(raw_line)
+                .map_err(|e| CoreError::Provider(format!("invalid UTF-8 in SSE stream: {e}")))?
+                .trim_end_matches('\r');
 
             if line.is_empty() || line.starts_with(':') {
                 continue;
@@ -191,6 +195,9 @@ pub async fn stream_chat_completions(
                     }
                 }
             }
+        }
+        if start > 0 {
+            buffer.drain(..start);
         }
     }
 
