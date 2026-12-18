@@ -363,7 +363,7 @@ async fn run(cli: Cli) -> Result<(), CoreError> {
             user_prompt,
             cli.jsonl,
             !cli.no_tools,
-            false,
+            None,
         )
         .await
         .map(|_| ())
@@ -373,6 +373,7 @@ async fn run(cli: Cli) -> Result<(), CoreError> {
 enum SlashOutcome {
     NotSlash,
     Handled,
+    RunPrompt(String),
     Exit,
 }
 
@@ -403,6 +404,7 @@ async fn handle_slash_command(
                  /model [provider/model|alias|query]      Switch model (opens picker if omitted)\n  \
                  /default                                 Save current model as default in config.toml\n  \
                  /reasoning <off|low|medium|high|default> Set reasoning level (Shift+Tab cycles)\n  \
+                 /skill [name] [prompt]                   Load a skill from ./skills or ~/.agents/skills\n  \
                  /resume                                  Pick and resume a saved session for cwd\n  \
                  /compact [focus]                         Summarize conversation into compact context\n  \
                  /copy                                    Copy last assistant response to clipboard\n  \
@@ -413,6 +415,61 @@ async fn handle_slash_command(
                  !cmd       Run shell & add output   !!cmd   Run shell (not added to context)\n  \
                  @path      Attach file contents inline"
             );
+            Ok(SlashOutcome::Handled)
+        }
+        "/skill" => {
+            if opts.no_config {
+                eprintln!("error: cannot load skills when --no-config is set");
+                return Ok(SlashOutcome::Handled);
+            }
+            let skills = tui::discover_skills(&opts.cwd);
+            let (skill_name, inline_prompt) = match arg {
+                Some(name) => {
+                    let after_name = rest
+                        .strip_prefix(name)
+                        .map(str::trim)
+                        .unwrap_or("")
+                        .to_string();
+                    (name.to_string(), after_name)
+                }
+                None if interactive_tty => {
+                    match tui::pick_skill_interactive("Load skill", &skills) {
+                        Ok(chosen) => (chosen, String::new()),
+                        Err(CoreError::Interrupted) => return Ok(SlashOutcome::Handled),
+                        Err(e) => return Err(e),
+                    }
+                }
+                None => {
+                    if skills.is_empty() {
+                        eprintln!("no skills found in ./skills or ~/.agents/skills");
+                    } else {
+                        for (name, _) in &skills {
+                            eprintln!("  {name}");
+                        }
+                    }
+                    return Ok(SlashOutcome::Handled);
+                }
+            };
+
+            let Some((_, path)) = skills.iter().find(|(n, _)| n == &skill_name) else {
+                eprintln!("error: skill '{skill_name}' not found");
+                return Ok(SlashOutcome::Handled);
+            };
+            let content = std::fs::read_to_string(path).map_err(|e| {
+                CoreError::Io(format!("failed to read skill '{skill_name}': {e}"))
+            })?;
+            let skill_msg = Message::user(format!(
+                "[Loaded skill: {skill_name}]\n\n{}",
+                content.trim()
+            ));
+            messages.push(skill_msg.clone());
+            if let Some(handle) = session_handle.as_mut() {
+                handle.append_messages(&[skill_msg])?;
+            }
+            eprintln!("loaded skill {skill_name} ({} bytes)", content.len());
+            if !inline_prompt.is_empty() {
+                return Ok(SlashOutcome::RunPrompt(inline_prompt));
+            }
             Ok(SlashOutcome::Handled)
         }
         "/default" => {
@@ -535,6 +592,30 @@ async fn handle_slash_command(
             Ok(SlashOutcome::Handled)
         }
         other => {
+            if !opts.no_config
+                && let Some(skill_name) = other.strip_prefix('/')
+                && !skill_name.is_empty()
+            {
+                let skills = tui::discover_skills(&opts.cwd);
+                if let Some((_, path)) = skills.iter().find(|(n, _)| n == skill_name) {
+                    let content = std::fs::read_to_string(path).map_err(|e| {
+                        CoreError::Io(format!("failed to read skill '{skill_name}': {e}"))
+                    })?;
+                    let skill_msg = Message::user(format!(
+                        "[Loaded skill: {skill_name}]\n\n{}",
+                        content.trim()
+                    ));
+                    messages.push(skill_msg.clone());
+                    if let Some(handle) = session_handle.as_mut() {
+                        handle.append_messages(&[skill_msg])?;
+                    }
+                    eprintln!("loaded skill {skill_name} ({} bytes)", content.len());
+                    if !rest.is_empty() {
+                        return Ok(SlashOutcome::RunPrompt(rest.to_string()));
+                    }
+                    return Ok(SlashOutcome::Handled);
+                }
+            }
             eprintln!("error: unknown command '{other}' (try /help)");
             Ok(SlashOutcome::Handled)
         }
@@ -546,6 +627,7 @@ async fn handle_shell_escape(
     opts: &AgentOptions,
     session_handle: &mut Option<SessionHandle>,
     messages: &mut Vec<Message>,
+    tui_styled: bool,
 ) -> Result<bool, CoreError> {
     let (cmd, add_to_context) = if let Some(rest) = input.strip_prefix("!!") {
         (rest.trim(), false)
@@ -560,14 +642,24 @@ async fn handle_shell_escape(
     }
 
     let res = run_bash(cmd, &opts.cwd, opts.bash_timeout_secs).await;
-    if !res.output_for_model.is_empty() {
-        eprintln!("{}", res.output_for_model.trim_end());
+    if tui_styled {
+        tui::print_shell_escape(
+            cmd,
+            &res.output_for_model,
+            res.exit_code,
+            res.duration_ms,
+            add_to_context,
+        );
+    } else {
+        if !res.output_for_model.is_empty() {
+            eprintln!("{}", res.output_for_model.trim_end());
+        }
+        let ctx_label = if add_to_context { "added to context" } else { "local only" };
+        eprintln!(
+            "[exit: {} | {}ms | {}]",
+            res.exit_code, res.duration_ms, ctx_label
+        );
     }
-    let ctx_label = if add_to_context { "added to context" } else { "local only" };
-    eprintln!(
-        "[exit: {} | {}ms | {}]",
-        res.exit_code, res.duration_ms, ctx_label
-    );
 
     if add_to_context {
         let mut content = format!("I ran `{cmd}` (exit {}):", res.exit_code);
@@ -599,7 +691,9 @@ async fn run_interactive_tui(
         model_display: model_ref.display(),
         reasoning: opts.reasoning,
         no_tools: opts.no_tools,
+        no_config: opts.no_config,
         cwd: opts.cwd.clone(),
+        tui: config.tui.clone(),
         input_tokens: 0,
         output_tokens: 0,
         last_elapsed_ms: None,
@@ -610,7 +704,9 @@ async fn run_interactive_tui(
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
 
-    tui::print_welcome_banner(&status);
+    if status.tui.show_header {
+        tui::print_welcome_banner(&status);
+    }
 
     loop {
         status.model_display = model_ref.display();
@@ -630,9 +726,10 @@ async fn run_interactive_tui(
             append_prompt_history(persist_history, &prompt);
         }
 
+        let mut active_prompt = prompt;
         if !from_initial {
             match handle_slash_command(
-                &prompt,
+                &active_prompt,
                 config,
                 model_ref,
                 opts,
@@ -645,35 +742,48 @@ async fn run_interactive_tui(
             {
                 Ok(SlashOutcome::Exit) => break,
                 Ok(SlashOutcome::Handled) => {
-                    if prompt.trim() == "/clear" || prompt.trim() == "/resume" {
+                    if active_prompt.trim() == "/clear" || active_prompt.trim() == "/resume" {
                         status.input_tokens = 0;
                         status.output_tokens = 0;
                         status.last_elapsed_ms = None;
                     }
                     continue;
                 }
-                Ok(SlashOutcome::NotSlash) => {}
+                Ok(SlashOutcome::RunPrompt(p)) => {
+                    active_prompt = p;
+                }
+                Ok(SlashOutcome::NotSlash) => {
+                    if handle_shell_escape(&active_prompt, opts, session_handle, messages, true)
+                        .await?
+                    {
+                        continue;
+                    }
+                }
                 Err(err) => {
                     eprintln!("error: {err}");
                     continue;
                 }
             }
-
-            if handle_shell_escape(&prompt, opts, session_handle, messages).await? {
-                continue;
-            }
         }
 
-        tui::print_user_echo(&prompt);
+        tui::print_user_echo(&active_prompt, &status.tui);
         let expanded = if opts.no_tools {
-            prompt.clone()
+            active_prompt.clone()
         } else {
-            expand_at_files(&prompt, &opts.cwd)
+            expand_at_files(&active_prompt, &opts.cwd)
         };
         let started = Instant::now();
 
-        match run_single_turn(opts, session_handle, messages, expanded, false, !opts.no_tools, true)
-            .await
+        match run_single_turn(
+            opts,
+            session_handle,
+            messages,
+            expanded,
+            false,
+            !opts.no_tools,
+            Some(status.tui.show_spinner),
+        )
+        .await
         {
             Ok(usage) => {
                 status.input_tokens = usage.input_tokens;
@@ -699,13 +809,13 @@ async fn run_single_turn(
     user_prompt: String,
     jsonl: bool,
     show_agent_stderr: bool,
-    tui_styled: bool,
+    tui_spinner: Option<bool>,
 ) -> Result<mu_core::Usage, CoreError> {
     let before_len = messages.len();
     let (tx, rx) = mpsc::unbounded_channel::<Event>();
 
-    let render_task = if tui_styled {
-        tokio::spawn(tui::render_tui_stream(rx))
+    let render_task = if let Some(show_spinner) = tui_spinner {
+        tokio::spawn(tui::render_tui_stream(rx, show_spinner))
     } else {
         tokio::spawn(async move {
             let mut rx = rx;
@@ -800,7 +910,7 @@ async fn run_plain_repl(
         } else {
             expand_at_files(first.trim(), &opts.cwd)
         };
-        match run_single_turn(opts, session_handle, messages, expanded, jsonl, !opts.no_tools, false)
+        match run_single_turn(opts, session_handle, messages, expanded, jsonl, !opts.no_tools, None)
             .await
         {
             Ok(_) => {
@@ -833,7 +943,7 @@ async fn run_plain_repl(
             continue;
         }
 
-        match handle_slash_command(
+        let active_line = match handle_slash_command(
             trimmed,
             config,
             model_ref,
@@ -847,21 +957,23 @@ async fn run_plain_repl(
         {
             Ok(SlashOutcome::Exit) => break,
             Ok(SlashOutcome::Handled) => continue,
-            Ok(SlashOutcome::NotSlash) => {}
+            Ok(SlashOutcome::RunPrompt(p)) => p,
+            Ok(SlashOutcome::NotSlash) => {
+                if handle_shell_escape(trimmed, opts, session_handle, messages, false).await? {
+                    continue;
+                }
+                trimmed.to_string()
+            }
             Err(err) => {
                 eprintln!("error: {err}");
                 continue;
             }
-        }
-
-        if handle_shell_escape(trimmed, opts, session_handle, messages).await? {
-            continue;
-        }
+        };
 
         let expanded = if opts.no_tools {
-            trimmed.to_string()
+            active_line
         } else {
-            expand_at_files(trimmed, &opts.cwd)
+            expand_at_files(&active_line, &opts.cwd)
         };
         match run_single_turn(
             opts,
@@ -870,7 +982,7 @@ async fn run_plain_repl(
             expanded,
             jsonl,
             !opts.no_tools,
-            false,
+            None,
         )
         .await
         {

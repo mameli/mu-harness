@@ -20,6 +20,81 @@ pub struct CustomProviderConfig {
     pub api_key_env: Option<String>,
 }
 
+fn default_true() -> bool {
+    true
+}
+
+fn default_accent() -> String {
+    "green".to_string()
+}
+
+fn default_prompt_symbol() -> String {
+    "›".to_string()
+}
+
+fn default_placeholder() -> String {
+    "Ask anything, @file, !cmd, /help…".to_string()
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TuiConfig {
+    #[serde(default = "default_accent")]
+    pub accent: String,
+    #[serde(default = "default_prompt_symbol")]
+    pub prompt_symbol: String,
+    #[serde(default = "default_placeholder")]
+    pub placeholder: String,
+    #[serde(default = "default_true")]
+    pub borders: bool,
+    #[serde(default = "default_true")]
+    pub show_header: bool,
+    #[serde(default = "default_true")]
+    pub show_git_branch: bool,
+    #[serde(default = "default_true")]
+    pub show_spinner: bool,
+    #[serde(default = "default_true")]
+    pub completions: bool,
+    #[serde(default = "default_true")]
+    pub footer: bool,
+    #[serde(default = "default_true")]
+    pub show_model: bool,
+    #[serde(default = "default_true")]
+    pub show_reasoning: bool,
+    #[serde(default = "default_true")]
+    pub show_tokens: bool,
+    #[serde(default = "default_true")]
+    pub show_elapsed: bool,
+    #[serde(default = "default_true")]
+    pub show_hints: bool,
+}
+
+impl Default for TuiConfig {
+    fn default() -> Self {
+        Self {
+            accent: default_accent(),
+            prompt_symbol: default_prompt_symbol(),
+            placeholder: default_placeholder(),
+            borders: true,
+            show_header: true,
+            show_git_branch: true,
+            show_spinner: true,
+            completions: true,
+            footer: true,
+            show_model: true,
+            show_reasoning: true,
+            show_tokens: true,
+            show_elapsed: true,
+            show_hints: true,
+        }
+    }
+}
+
+impl TuiConfig {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Config {
     #[serde(default)]
@@ -28,6 +103,8 @@ pub struct Config {
     pub default_reasoning: Option<ReasoningLevel>,
     #[serde(default)]
     pub bash_timeout_secs: Option<u64>,
+    #[serde(default, skip_serializing_if = "TuiConfig::is_default")]
+    pub tui: TuiConfig,
     #[serde(default)]
     pub aliases: BTreeMap<String, String>,
     #[serde(default)]

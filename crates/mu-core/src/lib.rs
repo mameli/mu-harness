@@ -14,7 +14,7 @@ pub mod types;
 
 pub use agent::{AgentOptions, build_system_prompt, compact_conversation, run_agent_turn};
 pub use auth::{AuthEntry, AuthStore, ProviderAuthStatus, now_unix_secs};
-pub use config::{Config, CustomProviderConfig, DEFAULT_BASH_TIMEOUT_SECS};
+pub use config::{Config, CustomProviderConfig, DEFAULT_BASH_TIMEOUT_SECS, TuiConfig};
 pub use error::CoreError;
 pub use events::Event;
 pub use models::{ModelInfo, list_models, resolve_model_fuzzy};

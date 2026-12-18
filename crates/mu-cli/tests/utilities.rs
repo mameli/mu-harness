@@ -348,3 +348,51 @@ fn positional_initial_prompt_works_in_repl() {
     assert_eq!(msgs[0]["content"], "Initial question");
     assert_eq!(msgs[2]["content"], "Follow up");
 }
+
+#[test]
+fn repl_skill_command_loads_skill_and_runs_inline_prompt() {
+    let server = MockServer::start_queue(vec![MockResponse::sse(&[
+        r#"{"choices":[{"delta":{"content":"Skill applied"},"finish_reason":"stop"}]}"#,
+    ])]);
+
+    let env = TestEnv::new();
+    let skill_dir = env.cwd.join("skills").join("demo-skill");
+    std::fs::create_dir_all(&skill_dir).unwrap();
+    std::fs::write(
+        skill_dir.join("SKILL.md"),
+        "---\nname: demo-skill\n---\nAlways end with [DEMO].",
+    )
+    .unwrap();
+
+    let mut child = env
+        .cmd()
+        .env("OPENROUTER_API_KEY", "sk-key")
+        .env("MU_OPENROUTER_BASE_URL", &server.base_url)
+        .args([
+            "--repl",
+            "--no-tools",
+            "--no-session",
+            "--model",
+            "openrouter/test/m",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+
+    {
+        let mut stdin = child.stdin.take().unwrap();
+        writeln!(stdin, "/demo-skill Say hello").unwrap();
+        writeln!(stdin, "/exit").unwrap();
+    }
+
+    let out = child.wait_with_output().unwrap();
+    assert_eq!(out.status.code(), Some(0));
+    let req0 = server.recorded()[0].json_body();
+    let msgs = req0["messages"].as_array().unwrap();
+    assert_eq!(msgs.len(), 2);
+    assert!(msgs[0]["content"].as_str().unwrap().contains("[Loaded skill: demo-skill]"));
+    assert!(msgs[0]["content"].as_str().unwrap().contains("Always end with [DEMO]."));
+    assert_eq!(msgs[1]["content"], "Say hello");
+}

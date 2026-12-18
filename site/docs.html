@@ -20,7 +20,7 @@
           <path fill="currentColor" d="M165.29 165.29 H282.65 V400 H517.36 V165.29 H634.72 V517.36 H282.65 V634.72 H165.29 Z"/>
         </svg>
         <span>mu</span>
-        <span class="brand-version">v0.1.2</span>
+        <span class="brand-version">v0.1.3</span>
       </a>
 
       <nav class="site-nav" aria-label="Primary">
@@ -176,6 +176,10 @@ mu -m sonnet-5.5:low              # Fuzzy match against available models</code><
                 <td data-label="Action">Set reasoning effort to <code>off</code>, <code>low</code>, <code>medium</code>, <code>high</code>, or <code>default</code>.</td>
               </tr>
               <tr>
+                <th scope="row"><code>/&lt;skill-name&gt; [prompt]</code></th>
+                <td data-label="Action">Load a skill from <code>./skills</code> or <code>~/.agents/skills</code> into context and run an optional prompt (use <code>/skill</code> to browse all).</td>
+              </tr>
+              <tr>
                 <th scope="row"><code>/resume</code></th>
                 <td data-label="Action">Open the session picker for the current working directory.</td>
               </tr>
@@ -202,6 +206,7 @@ mu -m sonnet-5.5:low              # Fuzzy match against available models</code><
         <h3>Keyboard shortcuts and inline syntax</h3>
         <ul>
           <li><code>Shift+Tab</code> cycles the reasoning level in the composer while keeping your draft.</li>
+          <li><code>Tab</code> completes slash commands, <code>/&lt;skill-name&gt;</code>, and <code>@file</code> paths inline.</li>
           <li><code>Ctrl+G</code> opens the draft in <code>$VISUAL</code> or <code>$EDITOR</code>, falling back to <code>vi</code>, and reloads the edited text on save.</li>
           <li><code>Shift+Enter</code>, <code>Alt+Enter</code>, or <code>Ctrl+J</code> inserts a newline. Up and Down arrows navigate persistent history.</li>
           <li><code>!cmd</code> runs a shell command and appends its output to the model context. <code>!!cmd</code> runs the command locally without adding it to context.</li>
