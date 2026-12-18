@@ -175,13 +175,15 @@ async fn run(cli: Cli) -> Result<(), CoreError> {
         return run_subcommand(cmd, cli.no_config).await;
     }
 
-    let config = if cli.no_config {
+    let mut config = if cli.no_config {
         Config::default()
     } else {
         Config::load()?
     };
 
     let auth = AuthStore::load()?;
+    let stdin_is_tty = std::io::stdin().is_terminal();
+    let stdout_is_tty = std::io::stdout().is_terminal();
 
     let model_str = match cli.model {
         Some(m) => m,
@@ -190,12 +192,22 @@ async fn run(cli: Cli) -> Result<(), CoreError> {
                 "--model is required when --no-config is set".to_string(),
             ));
         }
-        None => config.default_model.clone().ok_or_else(|| {
-            CoreError::Usage(
-                "no model specified (pass --model <provider>/<model> or set default_model in config.toml)"
-                    .to_string(),
-            )
-        })?,
+        None => match config.default_model.clone() {
+            Some(m) => m,
+            None if stdin_is_tty && stdout_is_tty && !cli.repl && !cli.jsonl => {
+                let models = list_models(&config, &auth, None).await?;
+                let chosen = tui::pick_model_interactive("Select default model", &models)?;
+                config.save_default_model(&chosen)?;
+                eprintln!("saved default_model = \"{chosen}\"");
+                chosen
+            }
+            None => {
+                return Err(CoreError::Usage(
+                    "no model specified (pass --model <provider>/<model> or set default_model in config.toml)"
+                        .to_string(),
+                ));
+            }
+        },
     };
 
     let mut model_ref = ModelRef::parse(&model_str)?;
@@ -243,12 +255,9 @@ async fn run(cli: Cli) -> Result<(), CoreError> {
         bash_timeout_secs,
     };
 
-    let stdin_is_tty = std::io::stdin().is_terminal();
-    let stdout_is_tty = std::io::stdout().is_terminal();
-
     if cli.prompt.is_none() && !cli.repl && !cli.jsonl && stdin_is_tty && stdout_is_tty {
         run_interactive_tui(
-            &config,
+            &mut config,
             &mut model_ref,
             &mut opts,
             &mut session_handle,
@@ -258,7 +267,7 @@ async fn run(cli: Cli) -> Result<(), CoreError> {
         .await
     } else if cli.prompt.is_none() && (cli.repl || stdin_is_tty) {
         run_plain_repl(
-            &config,
+            &mut config,
             &mut model_ref,
             &mut opts,
             &mut session_handle,
@@ -291,12 +300,13 @@ enum SlashOutcome {
 
 async fn handle_slash_command(
     input: &str,
-    config: &Config,
+    config: &mut Config,
     model_ref: &mut ModelRef,
     opts: &mut AgentOptions,
     session_handle: &mut Option<SessionHandle>,
     messages: &mut Vec<Message>,
     no_session: bool,
+    interactive_tty: bool,
 ) -> Result<SlashOutcome, CoreError> {
     if !input.starts_with('/') {
         return Ok(SlashOutcome::NotSlash);
@@ -310,8 +320,18 @@ async fn handle_slash_command(
         "/exit" | "/quit" => Ok(SlashOutcome::Exit),
         "/help" => {
             eprintln!(
-                "Commands:\n  /model <provider>/<model>          Switch model\n  /reasoning <off|low|medium|high|default>  Set reasoning level\n  /clear                             Clear context & start fresh session\n  /exit                              Exit"
+                "Commands:\n  /model [provider/model]            Switch model (opens picker if omitted)\n  /default                           Save current model as default in config.toml\n  /reasoning <off|low|medium|high|default>  Set reasoning level\n  /clear                             Clear context & start fresh session\n  /exit                              Exit"
             );
+            Ok(SlashOutcome::Handled)
+        }
+        "/default" => {
+            if opts.no_config {
+                eprintln!("error: cannot save default model when --no-config is set");
+            } else {
+                let current = model_ref.display();
+                config.save_default_model(&current)?;
+                eprintln!("saved default_model = \"{current}\"");
+            }
             Ok(SlashOutcome::Handled)
         }
         "/clear" => {
@@ -344,20 +364,29 @@ async fn handle_slash_command(
             Ok(SlashOutcome::Handled)
         }
         "/model" => {
-            match arg {
+            let chosen = match arg {
+                Some(spec) => spec.to_string(),
+                None if interactive_tty => {
+                    let auth = AuthStore::load()?;
+                    let models = list_models(config, &auth, None).await?;
+                    match tui::pick_model_interactive("Switch model", &models) {
+                        Ok(m) => m,
+                        Err(CoreError::Interrupted) => return Ok(SlashOutcome::Handled),
+                        Err(e) => return Err(e),
+                    }
+                }
                 None => {
                     eprintln!("model: {}", model_ref.display());
+                    return Ok(SlashOutcome::Handled);
                 }
-                Some(spec) => {
-                    let new_ref = ModelRef::parse(spec)?;
-                    let auth = AuthStore::load()?;
-                    let new_ep = resolve_endpoint_for_model(config, &auth, &new_ref).await?;
-                    opts.endpoint = new_ep;
-                    opts.model = new_ref.model.clone();
-                    *model_ref = new_ref;
-                    eprintln!("model: {}", model_ref.display());
-                }
-            }
+            };
+            let new_ref = ModelRef::parse(&chosen)?;
+            let auth = AuthStore::load()?;
+            let new_ep = resolve_endpoint_for_model(config, &auth, &new_ref).await?;
+            opts.endpoint = new_ep;
+            opts.model = new_ref.model.clone();
+            *model_ref = new_ref;
+            eprintln!("model: {}", model_ref.display());
             Ok(SlashOutcome::Handled)
         }
         other => {
@@ -368,7 +397,7 @@ async fn handle_slash_command(
 }
 
 async fn run_interactive_tui(
-    config: &Config,
+    config: &mut Config,
     model_ref: &mut ModelRef,
     opts: &mut AgentOptions,
     session_handle: &mut Option<SessionHandle>,
@@ -407,6 +436,7 @@ async fn run_interactive_tui(
             session_handle,
             messages,
             no_session,
+            true,
         )
         .await
         {
@@ -538,7 +568,7 @@ async fn run_single_turn(
 }
 
 async fn run_plain_repl(
-    config: &Config,
+    config: &mut Config,
     model_ref: &mut ModelRef,
     opts: &mut AgentOptions,
     session_handle: &mut Option<SessionHandle>,
@@ -574,6 +604,7 @@ async fn run_plain_repl(
             session_handle,
             messages,
             no_session,
+            false,
         )
         .await
         {

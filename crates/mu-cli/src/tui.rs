@@ -3,7 +3,7 @@ use crossterm::event::{self, Event as TermEvent, KeyCode, KeyEvent, KeyModifiers
 use crossterm::execute;
 use crossterm::style::{Color, Print, ResetColor, SetForegroundColor};
 use crossterm::terminal::{self, Clear, ClearType};
-use mu_core::{CoreError, Event, ReasoningLevel};
+use mu_core::{CoreError, Event, ModelInfo, ReasoningLevel};
 use std::io::{self, Write};
 use tokio::sync::mpsc;
 
@@ -627,4 +627,170 @@ fn prev_word_start(s: &str, cursor: usize) -> usize {
         .rfind(char::is_whitespace)
         .map(|i| next_char_boundary(trimmed, i))
         .unwrap_or(0)
+}
+
+const MAX_PICKER_VISIBLE: usize = 10;
+
+pub fn pick_model_interactive(title: &str, models: &[ModelInfo]) -> Result<String, CoreError> {
+    if models.is_empty() {
+        return Err(CoreError::Auth(
+            "no models available (run `mu auth login codex`, `mu auth login copilot`, or `mu auth login openrouter`)"
+                .to_string(),
+        ));
+    }
+
+    let _guard = RawModeGuard::enter()?;
+    let mut filter = String::new();
+    let mut selected: usize = 0;
+    let mut prev_rows: u16 = 0;
+
+    loop {
+        let filtered: Vec<&ModelInfo> = models
+            .iter()
+            .filter(|m| {
+                filter.is_empty()
+                    || m.id
+                        .to_ascii_lowercase()
+                        .contains(&filter.to_ascii_lowercase())
+            })
+            .collect();
+
+        if filtered.is_empty() {
+            selected = 0;
+        } else if selected >= filtered.len() {
+            selected = filtered.len() - 1;
+        }
+
+        render_picker(title, &filter, &filtered, selected, &mut prev_rows)?;
+
+        let ev = event::read().map_err(|e| CoreError::Io(e.to_string()))?;
+        let TermEvent::Key(KeyEvent {
+            code, modifiers, ..
+        }) = ev
+        else {
+            continue;
+        };
+
+        match (code, modifiers) {
+            (KeyCode::Esc, _) => {
+                clear_composer(&mut prev_rows)?;
+                return Err(CoreError::Interrupted);
+            }
+            (KeyCode::Char('c'), m) if m.contains(KeyModifiers::CONTROL) => {
+                clear_composer(&mut prev_rows)?;
+                return Err(CoreError::Interrupted);
+            }
+            (KeyCode::Enter, _) => {
+                if let Some(choice) = filtered.get(selected) {
+                    let id = choice.id.clone();
+                    clear_composer(&mut prev_rows)?;
+                    return Ok(id);
+                }
+            }
+            (KeyCode::Up, _) => {
+                if !filtered.is_empty() {
+                    selected = selected.saturating_sub(1);
+                }
+            }
+            (KeyCode::Down, _) => {
+                if !filtered.is_empty() && selected + 1 < filtered.len() {
+                    selected += 1;
+                }
+            }
+            (KeyCode::Backspace, _) => {
+                filter.pop();
+                selected = 0;
+            }
+            (KeyCode::Char(c), m) if !m.contains(KeyModifiers::CONTROL) => {
+                filter.push(c);
+                selected = 0;
+            }
+            _ => {}
+        }
+    }
+}
+
+fn render_picker(
+    title: &str,
+    filter: &str,
+    filtered: &[&ModelInfo],
+    selected: usize,
+    prev_rows: &mut u16,
+) -> io::Result<()> {
+    let mut out = io::stderr().lock();
+    if *prev_rows > 0 {
+        execute!(
+            out,
+            MoveUp(*prev_rows),
+            MoveToColumn(0),
+            Clear(ClearType::FromCursorDown)
+        )?;
+    } else {
+        execute!(out, MoveToColumn(0), Clear(ClearType::FromCursorDown))?;
+    }
+
+    let mut rows: u16 = 0;
+    execute!(
+        out,
+        SetForegroundColor(Color::Cyan),
+        Print(format!("{title}")),
+        SetForegroundColor(Color::DarkGrey),
+        Print(" (↑/↓ select, type to filter, Enter confirm, Esc cancel)\r\n"),
+        ResetColor,
+    )?;
+    rows += 1;
+
+    execute!(
+        out,
+        SetForegroundColor(Color::DarkGrey),
+        Print("filter › "),
+        ResetColor,
+        Print(format!("{filter}\r\n")),
+    )?;
+    rows += 1;
+
+    if filtered.is_empty() {
+        execute!(
+            out,
+            SetForegroundColor(Color::DarkGrey),
+            Print("  (no matching models)"),
+            ResetColor,
+        )?;
+    } else {
+        let start = selected
+            .saturating_sub(MAX_PICKER_VISIBLE / 2)
+            .min(filtered.len().saturating_sub(MAX_PICKER_VISIBLE));
+        let end = (start + MAX_PICKER_VISIBLE).min(filtered.len());
+
+        for (offset, item) in filtered[start..end].iter().enumerate() {
+            let idx = start + offset;
+            let is_last = idx + 1 == end && end == filtered.len();
+            let suffix = if is_last { "" } else { "\r\n" };
+            if idx == selected {
+                execute!(
+                    out,
+                    SetForegroundColor(Color::Green),
+                    Print(format!("› {}{suffix}", item.id)),
+                    ResetColor,
+                )?;
+            } else {
+                execute!(out, Print(format!("  {}{suffix}", item.id)))?;
+            }
+            if !is_last {
+                rows += 1;
+            }
+        }
+        if end < filtered.len() {
+            let more = filtered.len() - end;
+            execute!(
+                out,
+                SetForegroundColor(Color::DarkGrey),
+                Print(format!("  … (+{more} more; type to filter)")),
+                ResetColor,
+            )?;
+        }
+    }
+
+    *prev_rows = rows;
+    out.flush()
 }

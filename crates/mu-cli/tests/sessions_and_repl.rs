@@ -198,6 +198,7 @@ fn repl_slash_commands_switch_model_reasoning_and_clear_context() {
         writeln!(stdin, "/help").unwrap();
         writeln!(stdin, "first").unwrap();
         writeln!(stdin, "/model openrouter/model/b").unwrap();
+        writeln!(stdin, "/default").unwrap();
         writeln!(stdin, "/reasoning high").unwrap();
         writeln!(stdin, "/clear").unwrap();
         writeln!(stdin, "fresh").unwrap();
@@ -216,6 +217,10 @@ fn repl_slash_commands_switch_model_reasoning_and_clear_context() {
     // /clear reset the message history so only "fresh" is sent
     assert_eq!(body1["messages"].as_array().unwrap().len(), 1);
     assert_eq!(body1["messages"][0]["content"], "fresh");
+
+    // /default persisted default_model in config.toml
+    let cfg_raw = std::fs::read_to_string(env.xdg_config.join("mu-harness").join("config.toml")).unwrap();
+    assert!(cfg_raw.contains("default_model = \"openrouter/model/b\""));
 }
 
 #[test]

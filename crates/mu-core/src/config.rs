@@ -50,6 +50,17 @@ impl Config {
         self.bash_timeout_secs.unwrap_or(DEFAULT_BASH_TIMEOUT_SECS)
     }
 
+    pub fn save_default_model(&mut self, model: &str) -> Result<(), CoreError> {
+        self.default_model = Some(model.to_string());
+        let dir = paths::config_dir()?;
+        std::fs::create_dir_all(&dir)?;
+        let path = paths::config_file_path()?;
+        let rendered = toml::to_string_pretty(self)
+            .map_err(|e| CoreError::Io(format!("failed to serialize config.toml: {e}")))?;
+        std::fs::write(&path, rendered)?;
+        Ok(())
+    }
+
     pub fn resolve_custom_provider(
         &self,
         name: &str,
