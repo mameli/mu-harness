@@ -1,17 +1,20 @@
 use crossterm::cursor::{MoveToColumn, MoveUp};
 use crossterm::event::{self, Event as TermEvent, KeyCode, KeyEvent, KeyModifiers};
 use crossterm::execute;
-use crossterm::style::{Color, Print, ResetColor, SetForegroundColor};
+use crossterm::style::{Attribute, Color, Print, ResetColor, SetAttribute, SetForegroundColor};
 use crossterm::terminal::{self, Clear, ClearType};
 use mu_core::{CoreError, Event, ModelInfo, ReasoningLevel, SessionSummary, now_unix_secs};
 use std::io::{self, Write};
+use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::Duration;
 use tokio::sync::mpsc;
 
 pub struct StatusInfo {
     pub model_display: String,
     pub reasoning: Option<ReasoningLevel>,
     pub no_tools: bool,
+    pub cwd: PathBuf,
     pub total_tokens: u64,
     pub last_elapsed_ms: Option<u64>,
 }
@@ -39,33 +42,78 @@ impl Drop for RawModeGuard {
 pub fn print_welcome_banner(status: &StatusInfo) {
     let mut out = io::stderr().lock();
     let mode = if status.no_tools { "no-tools" } else { "bash" };
+    let dir = format_short_cwd(&status.cwd);
+    let branch_suffix = detect_git_branch(&status.cwd)
+        .map(|b| format!(" ({b})"))
+        .unwrap_or_default();
+
     let _ = execute!(
         out,
-        SetForegroundColor(Color::Cyan),
+        SetAttribute(Attribute::Bold),
+        SetForegroundColor(Color::Green),
+        Print("μ "),
+        ResetColor,
+        SetAttribute(Attribute::Bold),
         Print("mu"),
-        ResetColor,
-        SetForegroundColor(Color::DarkGrey),
+        SetAttribute(Attribute::Reset),
+        SetAttribute(Attribute::Dim),
         Print(format!(
-            " {} · {} · {} · /help for commands, Ctrl+D to exit\n",
+            " {}  {dir}{branch_suffix} · {mode}\n",
             env!("CARGO_PKG_VERSION"),
-            status.model_display,
-            mode
         )),
-        ResetColor,
+        SetAttribute(Attribute::Reset),
     );
 }
 
 pub fn print_user_echo(prompt: &str) {
     let mut out = io::stderr().lock();
-    let _ = execute!(
-        out,
-        SetForegroundColor(Color::DarkGrey),
-        Print("────────────────────────────────────────────────────────\n"),
-        SetForegroundColor(Color::Green),
-        Print("› "),
-        ResetColor,
-        Print(format!("{prompt}\n\n")),
-    );
+    let _ = execute!(out, Print("\n"));
+    for line in prompt.lines() {
+        let _ = execute!(
+            out,
+            SetForegroundColor(Color::Green),
+            Print("┃ "),
+            ResetColor,
+            SetAttribute(Attribute::Bold),
+            Print(format!("{line}\n")),
+            SetAttribute(Attribute::Reset),
+        );
+    }
+    let _ = execute!(out, Print("\n"));
+}
+
+fn format_short_cwd(cwd: &Path) -> String {
+    if let Ok(home) = std::env::var("HOME")
+        && let Ok(rel) = cwd.strip_prefix(&home)
+    {
+        if rel.as_os_str().is_empty() {
+            return "~".to_string();
+        }
+        return format!("~/{}", rel.display());
+    }
+    cwd.display().to_string()
+}
+
+fn detect_git_branch(cwd: &Path) -> Option<String> {
+    let mut dir = Some(cwd);
+    while let Some(cur) = dir {
+        let head = cur.join(".git").join("HEAD");
+        if let Ok(raw) = std::fs::read_to_string(&head) {
+            let trimmed = raw.trim();
+            if let Some(ref_path) = trimmed.strip_prefix("ref: ") {
+                let branch = ref_path
+                    .strip_prefix("refs/heads/")
+                    .unwrap_or(ref_path);
+                return Some(branch.to_string());
+            }
+            if trimmed.len() >= 7 {
+                return Some(trimmed[..7].to_string());
+            }
+            return None;
+        }
+        dir = cur.parent();
+    }
+    None
 }
 
 pub fn read_inline_prompt(
@@ -250,6 +298,8 @@ fn clear_composer(prev_rows: &mut u16) -> io::Result<()> {
     out.flush()
 }
 
+const COMPOSER_PLACEHOLDER: &str = "Ask anything, @file, !cmd, /help…";
+
 fn render_composer(
     buf: &str,
     cursor: usize,
@@ -262,37 +312,63 @@ fn render_composer(
     let mut out = io::stderr().lock();
     rewind_and_clear(&mut out, *prev_rows)?;
 
-    let rule: String = "─".repeat(width.min(72));
+    let rule: String = "─".repeat(width.min(80));
     execute!(
         out,
-        SetForegroundColor(Color::DarkGrey),
+        SetAttribute(Attribute::Dim),
         Print(format!("{rule}\r\n")),
-        ResetColor,
+        SetAttribute(Attribute::Reset),
     )?;
 
     let lines: Vec<&str> = buf.split('\n').collect();
     let mut input_rows: u16 = 0;
-    for (idx, line) in lines.iter().enumerate() {
-        if idx == 0 {
-            execute!(
-                out,
-                SetForegroundColor(Color::Green),
-                Print("› "),
-                ResetColor,
-                Print(format!("{line}\r\n")),
-            )?;
-        } else {
-            execute!(
-                out,
-                SetForegroundColor(Color::DarkGrey),
-                Print("· "),
-                ResetColor,
-                Print(format!("{line}\r\n")),
-            )?;
+    if buf.is_empty() {
+        let max_ph = width.saturating_sub(3);
+        let ph: String = COMPOSER_PLACEHOLDER.chars().take(max_ph).collect();
+        execute!(
+            out,
+            SetAttribute(Attribute::Bold),
+            SetForegroundColor(Color::Green),
+            Print("› "),
+            ResetColor,
+            SetAttribute(Attribute::Reset),
+            SetAttribute(Attribute::Dim),
+            Print(format!("{ph}\r\n")),
+            SetAttribute(Attribute::Reset),
+        )?;
+        input_rows = 1;
+    } else {
+        for (idx, line) in lines.iter().enumerate() {
+            if idx == 0 {
+                execute!(
+                    out,
+                    SetAttribute(Attribute::Bold),
+                    SetForegroundColor(Color::Green),
+                    Print("› "),
+                    ResetColor,
+                    SetAttribute(Attribute::Reset),
+                    Print(format!("{line}\r\n")),
+                )?;
+            } else {
+                execute!(
+                    out,
+                    SetAttribute(Attribute::Dim),
+                    Print("· "),
+                    SetAttribute(Attribute::Reset),
+                    Print(format!("{line}\r\n")),
+                )?;
+            }
+            let line_cols = 2 + line.chars().count();
+            input_rows += ((line_cols.max(1) - 1) / width) as u16 + 1;
         }
-        let line_cols = 2 + line.chars().count();
-        input_rows += ((line_cols.max(1) - 1) / width) as u16 + 1;
     }
+
+    execute!(
+        out,
+        SetAttribute(Attribute::Dim),
+        Print(format!("{rule}\r\n")),
+        SetAttribute(Attribute::Reset),
+    )?;
 
     let reasoning_str = match status.reasoning {
         Some(r) => format!("{r:?}").to_ascii_lowercase(),
@@ -307,20 +383,22 @@ fn render_composer(
     } else {
         String::new()
     };
-    let footer = format!(
-        "  {} · reasoning: {}{}{} · /help",
-        status.model_display, reasoning_str, tok_str, elapsed_str
-    );
     execute!(
         out,
-        SetForegroundColor(Color::DarkGrey),
-        Print(footer),
-        ResetColor,
+        Print("  "),
+        SetAttribute(Attribute::Bold),
+        Print(&status.model_display),
+        SetAttribute(Attribute::Reset),
+        SetAttribute(Attribute::Dim),
+        Print(format!(
+            " · reasoning: {reasoning_str}{tok_str}{elapsed_str} · Shift+Tab · Ctrl+G"
+        )),
+        SetAttribute(Attribute::Reset),
     )?;
 
-    // Total lines printed below start: 1 (rule) + input_rows (each ended with \r\n)
+    // Total lines printed below start: 1 (top rule) + input_rows + 1 (bottom rule).
     // Cursor is currently on the footer line (which has no trailing \r\n).
-    let total_rows_below_start = 1 + input_rows;
+    let total_rows_below_start = 1 + input_rows + 1;
 
     // Position visual cursor on the right line/column inside the input area
     let before_cursor = &buf[..cursor];
@@ -342,7 +420,7 @@ fn render_composer(
     let cur_col_in_row = ((2 + cur_col_chars) % width) as u16;
 
     let rows_up_from_footer =
-        1 + rows_after_cursor_line + cur_line_rows.saturating_sub(1 + cur_row_in_line);
+        2 + rows_after_cursor_line + cur_line_rows.saturating_sub(1 + cur_row_in_line);
     if rows_up_from_footer > 0 {
         execute!(out, MoveUp(rows_up_from_footer), MoveToColumn(cur_col_in_row))?;
     }
@@ -352,19 +430,68 @@ fn render_composer(
     out.flush()
 }
 
+const SPINNER_FRAMES: &[&str] = &["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+
+fn clear_spinner_line(shown: &mut bool) {
+    if *shown {
+        let mut err = io::stderr().lock();
+        let _ = execute!(err, MoveToColumn(0), Clear(ClearType::CurrentLine));
+        let _ = err.flush();
+        *shown = false;
+    }
+}
+
 pub async fn render_tui_stream(mut rx: mpsc::UnboundedReceiver<Event>) {
     let mut in_reasoning = false;
     let mut md = MarkdownStreamer::default();
     let mut last_meter: Option<(u64, u64, u32, u64)> = None;
+    let mut waiting = true;
+    let mut spinner_shown = false;
+    let mut spinner_idx: usize = 0;
+    let mut tick = tokio::time::interval(Duration::from_millis(80));
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
 
-    while let Some(ev) = rx.recv().await {
+    loop {
+        let ev = if waiting {
+            tokio::select! {
+                maybe_ev = rx.recv() => match maybe_ev {
+                    Some(ev) => ev,
+                    None => break,
+                },
+                _ = tick.tick() => {
+                    let frame = SPINNER_FRAMES[spinner_idx % SPINNER_FRAMES.len()];
+                    spinner_idx = spinner_idx.wrapping_add(1);
+                    let mut err = io::stderr().lock();
+                    let _ = execute!(
+                        err,
+                        MoveToColumn(0),
+                        Clear(ClearType::CurrentLine),
+                        SetAttribute(Attribute::Dim),
+                        Print(format!("  {frame} working…")),
+                        SetAttribute(Attribute::Reset),
+                    );
+                    let _ = err.flush();
+                    spinner_shown = true;
+                    continue;
+                }
+            }
+        } else {
+            match rx.recv().await {
+                Some(ev) => ev,
+                None => break,
+            }
+        };
+
+        clear_spinner_line(&mut spinner_shown);
+        waiting = false;
+
         match ev {
             Event::ReasoningDelta { text } => {
                 let mut err = io::stderr().lock();
                 if !in_reasoning {
                     let _ = execute!(
                         err,
-                        SetForegroundColor(Color::DarkGrey),
+                        SetAttribute(Attribute::Dim),
                         Print("thinking › "),
                     );
                     in_reasoning = true;
@@ -375,7 +502,7 @@ pub async fn render_tui_stream(mut rx: mpsc::UnboundedReceiver<Event>) {
             Event::TextDelta { text } => {
                 if in_reasoning {
                     let mut err = io::stderr().lock();
-                    let _ = execute!(err, ResetColor, Print("\n\n"));
+                    let _ = execute!(err, SetAttribute(Attribute::Reset), Print("\n\n"));
                     in_reasoning = false;
                 }
                 md.push(&text);
@@ -385,7 +512,7 @@ pub async fn render_tui_stream(mut rx: mpsc::UnboundedReceiver<Event>) {
             } => {
                 if in_reasoning {
                     let mut err = io::stderr().lock();
-                    let _ = execute!(err, ResetColor, Print("\n"));
+                    let _ = execute!(err, SetAttribute(Attribute::Reset), Print("\n"));
                     in_reasoning = false;
                 }
                 md.flush_trailing();
@@ -412,14 +539,21 @@ pub async fn render_tui_stream(mut rx: mpsc::UnboundedReceiver<Event>) {
                     .as_deref()
                     .map(|p| format!(" · spilled: {p}"))
                     .unwrap_or_default();
+                let status_label = if exit_code == 0 {
+                    format!("  {icon}")
+                } else {
+                    format!("  {icon} exit {exit_code}")
+                };
                 let _ = execute!(
                     err,
                     SetForegroundColor(color),
-                    Print(format!("  {icon} exit {exit_code}")),
-                    SetForegroundColor(Color::DarkGrey),
-                    Print(format!(" · {duration_ms}ms{extra}\n")),
+                    Print(status_label),
                     ResetColor,
+                    SetAttribute(Attribute::Dim),
+                    Print(format!(" · {duration_ms}ms{extra}\n")),
+                    SetAttribute(Attribute::Reset),
                 );
+                waiting = true;
             }
             Event::Meter {
                 input_tokens,
@@ -433,7 +567,7 @@ pub async fn render_tui_stream(mut rx: mpsc::UnboundedReceiver<Event>) {
             Event::Done { .. } => {
                 if in_reasoning {
                     let mut err = io::stderr().lock();
-                    let _ = execute!(err, ResetColor, Print("\n"));
+                    let _ = execute!(err, SetAttribute(Attribute::Reset), Print("\n"));
                     in_reasoning = false;
                 }
                 md.flush_trailing();
@@ -442,11 +576,11 @@ pub async fn render_tui_stream(mut rx: mpsc::UnboundedReceiver<Event>) {
                     let mut err = io::stderr().lock();
                     let _ = execute!(
                         err,
-                        SetForegroundColor(Color::DarkGrey),
+                        SetAttribute(Attribute::Dim),
                         Print(format!(
                             "  [{input_tokens}in/{output_tokens}out · turn {turn} · {s:.1}s]\n"
                         )),
-                        ResetColor,
+                        SetAttribute(Attribute::Reset),
                     );
                 }
             }
@@ -462,6 +596,7 @@ pub async fn render_tui_stream(mut rx: mpsc::UnboundedReceiver<Event>) {
             }
         }
     }
+    clear_spinner_line(&mut spinner_shown);
     md.flush_trailing();
 }
 

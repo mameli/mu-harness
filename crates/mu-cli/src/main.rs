@@ -595,6 +595,7 @@ async fn run_interactive_tui(
         model_display: model_ref.display(),
         reasoning: opts.reasoning,
         no_tools: opts.no_tools,
+        cwd: opts.cwd.clone(),
         total_tokens: 0,
         last_elapsed_ms: None,
     };
