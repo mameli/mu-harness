@@ -271,7 +271,7 @@ async fn run(cli: Cli) -> Result<(), CoreError> {
         let user_prompt = read_user_prompt(cli.prompt)?;
         run_single_turn(
             &opts,
-            &session_handle,
+            &mut session_handle,
             &mut messages,
             user_prompt,
             cli.jsonl,
@@ -449,7 +449,7 @@ async fn run_interactive_tui(
 
 async fn run_single_turn(
     opts: &AgentOptions,
-    session_handle: &Option<SessionHandle>,
+    session_handle: &mut Option<SessionHandle>,
     messages: &mut Vec<Message>,
     user_prompt: String,
     jsonl: bool,
@@ -527,7 +527,7 @@ async fn run_single_turn(
     let _ = render_task.await;
 
     let usage = result?;
-    if let Some(handle) = session_handle {
+    if let Some(handle) = session_handle.as_mut() {
         if messages.len() > before_len {
             handle.append_messages(&messages[before_len..])?;
         }

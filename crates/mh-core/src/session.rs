@@ -32,26 +32,27 @@ pub enum SessionRecord {
 pub struct SessionHandle {
     pub id: String,
     pub path: PathBuf,
+    pending_meta: Option<SessionRecord>,
 }
 
 impl SessionHandle {
     pub fn create_new(cwd: &Path, model: &str) -> Result<Self, CoreError> {
         let dir = paths::sessions_dir()?;
-        fs::create_dir_all(&dir)?;
-
         let ts = now_unix_secs();
         let seq = SESSION_SEQ.fetch_add(1, Ordering::Relaxed);
         let id = format!("{ts}-{}-{seq}", std::process::id());
         let path = dir.join(format!("{id}.jsonl"));
 
-        let handle = Self { id: id.clone(), path };
-        handle.append_record(&SessionRecord::Meta {
-            id,
-            cwd: cwd.to_string_lossy().to_string(),
-            model: model.to_string(),
-            created_at: ts,
-        })?;
-        Ok(handle)
+        Ok(Self {
+            id: id.clone(),
+            path,
+            pending_meta: Some(SessionRecord::Meta {
+                id,
+                cwd: cwd.to_string_lossy().to_string(),
+                model: model.to_string(),
+                created_at: ts,
+            }),
+        })
     }
 
     pub fn open_or_create(
@@ -64,15 +65,9 @@ impl SessionHandle {
             || id_or_path.contains(std::path::MAIN_SEPARATOR)
             || id_or_path.ends_with(".jsonl")
         {
-            if let Some(parent) = candidate.parent()
-                && !parent.as_os_str().is_empty()
-            {
-                fs::create_dir_all(parent)?;
-            }
             candidate
         } else {
             let dir = paths::sessions_dir()?;
-            fs::create_dir_all(&dir)?;
             dir.join(format!("{id_or_path}.jsonl"))
         };
 
@@ -81,21 +76,25 @@ impl SessionHandle {
             .map(|s| s.to_string_lossy().to_string())
             .unwrap_or_else(|| id_or_path.to_string());
 
-        let handle = Self {
-            id: id.clone(),
-            path: path.clone(),
-        };
-
         if path.exists() {
             let messages = load_messages(&path)?;
+            let handle = Self {
+                id,
+                path,
+                pending_meta: None,
+            };
             Ok((handle, messages))
         } else {
-            handle.append_record(&SessionRecord::Meta {
-                id,
-                cwd: cwd.to_string_lossy().to_string(),
-                model: model.to_string(),
-                created_at: now_unix_secs(),
-            })?;
+            let handle = Self {
+                id: id.clone(),
+                path,
+                pending_meta: Some(SessionRecord::Meta {
+                    id,
+                    cwd: cwd.to_string_lossy().to_string(),
+                    model: model.to_string(),
+                    created_at: now_unix_secs(),
+                }),
+            };
             Ok((handle, Vec::new()))
         }
     }
@@ -106,7 +105,7 @@ impl SessionHandle {
             return Ok(None);
         }
         let target_cwd = cwd.to_string_lossy().to_string();
-        let mut best: Option<(u64, PathBuf, String)> = None;
+        let mut best: Option<(u64, PathBuf, String, Vec<Message>)> = None;
 
         for entry in fs::read_dir(&dir)? {
             let entry = entry?;
@@ -129,25 +128,42 @@ impl SessionHandle {
             else {
                 continue;
             };
-            if meta_cwd == target_cwd {
-                let replace = best
-                    .as_ref()
-                    .is_none_or(|(best_ts, best_path, _)| (created_at, &path) > (*best_ts, best_path));
-                if replace {
-                    best = Some((created_at, path, id));
-                }
+            if meta_cwd != target_cwd {
+                continue;
+            }
+            let Ok(messages) = load_messages(&path) else {
+                continue;
+            };
+            if messages.is_empty() {
+                continue;
+            }
+            let replace = best
+                .as_ref()
+                .is_none_or(|(best_ts, best_path, _, _)| (created_at, &path) > (*best_ts, best_path));
+            if replace {
+                best = Some((created_at, path, id, messages));
             }
         }
 
-        if let Some((_, path, id)) = best {
-            let messages = load_messages(&path)?;
-            Ok(Some((Self { id, path }, messages)))
+        if let Some((_, path, id, messages)) = best {
+            Ok(Some((
+                Self {
+                    id,
+                    path,
+                    pending_meta: None,
+                },
+                messages,
+            )))
         } else {
             Ok(None)
         }
     }
 
-    pub fn append_messages(&self, messages: &[Message]) -> Result<(), CoreError> {
+    pub fn append_messages(&mut self, messages: &[Message]) -> Result<(), CoreError> {
+        if messages.is_empty() {
+            return Ok(());
+        }
+        self.ensure_initialized()?;
         for msg in messages {
             self.append_record(&SessionRecord::Message {
                 message: msg.clone(),
@@ -156,11 +172,24 @@ impl SessionHandle {
         Ok(())
     }
 
-    pub fn append_usage(&self, usage: &Usage) -> Result<(), CoreError> {
+    pub fn append_usage(&mut self, usage: &Usage) -> Result<(), CoreError> {
+        self.ensure_initialized()?;
         self.append_record(&SessionRecord::Usage {
             input_tokens: usage.input_tokens,
             output_tokens: usage.output_tokens,
         })
+    }
+
+    fn ensure_initialized(&mut self) -> Result<(), CoreError> {
+        if let Some(meta) = self.pending_meta.take() {
+            if let Some(parent) = self.path.parent()
+                && !parent.as_os_str().is_empty()
+            {
+                fs::create_dir_all(parent)?;
+            }
+            self.append_record(&meta)?;
+        }
+        Ok(())
     }
 
     fn append_record(&self, record: &SessionRecord) -> Result<(), CoreError> {

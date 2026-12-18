@@ -337,7 +337,7 @@ fn render_composer(
 
 pub async fn render_tui_stream(mut rx: mpsc::UnboundedReceiver<Event>) {
     let mut in_reasoning = false;
-    let mut wrote_text = false;
+    let mut md = MarkdownStreamer::default();
 
     while let Some(ev) = rx.recv().await {
         match ev {
@@ -360,10 +360,7 @@ pub async fn render_tui_stream(mut rx: mpsc::UnboundedReceiver<Event>) {
                     let _ = execute!(err, ResetColor, Print("\n\n"));
                     in_reasoning = false;
                 }
-                let mut out = io::stdout().lock();
-                let _ = write!(out, "{text}");
-                let _ = out.flush();
-                wrote_text = true;
+                md.push(&text);
             }
             Event::ToolCall {
                 name, arguments, ..
@@ -373,10 +370,7 @@ pub async fn render_tui_stream(mut rx: mpsc::UnboundedReceiver<Event>) {
                     let _ = execute!(err, ResetColor, Print("\n"));
                     in_reasoning = false;
                 }
-                if wrote_text {
-                    println!();
-                    wrote_text = false;
-                }
+                md.flush_trailing();
                 let cmd = arguments
                     .get("command")
                     .and_then(|v| v.as_str())
@@ -427,10 +421,7 @@ pub async fn render_tui_stream(mut rx: mpsc::UnboundedReceiver<Event>) {
                     let _ = execute!(err, ResetColor, Print("\n"));
                     in_reasoning = false;
                 }
-                if wrote_text {
-                    println!();
-                    wrote_text = false;
-                }
+                md.flush_trailing();
                 let s = elapsed_ms as f64 / 1000.0;
                 let mut err = io::stderr().lock();
                 let _ = execute!(
@@ -448,12 +439,10 @@ pub async fn render_tui_stream(mut rx: mpsc::UnboundedReceiver<Event>) {
                     let _ = execute!(err, ResetColor, Print("\n"));
                     in_reasoning = false;
                 }
-                if wrote_text {
-                    println!();
-                    wrote_text = false;
-                }
+                md.flush_trailing();
             }
             Event::Error { message, .. } => {
+                md.flush_trailing();
                 let mut err = io::stderr().lock();
                 let _ = execute!(
                     err,
@@ -464,6 +453,121 @@ pub async fn render_tui_stream(mut rx: mpsc::UnboundedReceiver<Event>) {
             }
         }
     }
+    md.flush_trailing();
+}
+
+#[derive(Default)]
+struct MarkdownStreamer {
+    line_buf: String,
+    in_code_block: bool,
+}
+
+impl MarkdownStreamer {
+    fn push(&mut self, delta: &str) {
+        self.line_buf.push_str(delta);
+        while let Some(nl) = self.line_buf.find('\n') {
+            let line = self.line_buf[..nl].trim_end_matches('\r').to_string();
+            self.line_buf.drain(..=nl);
+            self.render_line(&line);
+        }
+    }
+
+    fn flush_trailing(&mut self) {
+        if !self.line_buf.is_empty() {
+            let line = std::mem::take(&mut self.line_buf);
+            self.render_line(line.trim_end_matches('\r'));
+        }
+    }
+
+    fn render_line(&mut self, line: &str) {
+        let mut out = io::stdout().lock();
+        let trimmed = line.trim_start();
+
+        if let Some(rest) = trimmed.strip_prefix("```") {
+            self.in_code_block = !self.in_code_block;
+            let lang = rest.trim();
+            if self.in_code_block {
+                if lang.is_empty() {
+                    let _ = writeln!(out, "\x1b[90m┌──\x1b[0m");
+                } else {
+                    let _ = writeln!(out, "\x1b[90m┌── {lang}\x1b[0m");
+                }
+            } else {
+                let _ = writeln!(out, "\x1b[90m└──\x1b[0m");
+            }
+            let _ = out.flush();
+            return;
+        }
+
+        if self.in_code_block {
+            let _ = writeln!(out, "\x1b[90m│ \x1b[36m{line}\x1b[0m");
+            let _ = out.flush();
+            return;
+        }
+
+        if let Some(heading) = strip_heading(trimmed) {
+            let _ = writeln!(out, "\x1b[1;36m{heading}\x1b[0m");
+            let _ = out.flush();
+            return;
+        }
+
+        let styled = style_inline_markdown(line);
+        let _ = writeln!(out, "{styled}");
+        let _ = out.flush();
+    }
+}
+
+fn strip_heading(trimmed: &str) -> Option<&str> {
+    let hashes = trimmed.bytes().take_while(|&b| b == b'#').count();
+    if (1..=6).contains(&hashes) {
+        trimmed[hashes..].strip_prefix(' ')
+    } else {
+        None
+    }
+}
+
+fn style_inline_markdown(line: &str) -> String {
+    let mut out = String::with_capacity(line.len() + 16);
+    let chars: Vec<char> = line.chars().collect();
+    let len = chars.len();
+    let mut i = 0;
+    let mut in_bold = false;
+    let mut in_code = false;
+
+    while i < len {
+        if !in_code && chars[i] == '`' {
+            in_code = true;
+            out.push_str("\x1b[36m");
+            i += 1;
+            continue;
+        }
+        if in_code && chars[i] == '`' {
+            in_code = false;
+            out.push_str("\x1b[0m");
+            if in_bold {
+                out.push_str("\x1b[1m");
+            }
+            i += 1;
+            continue;
+        }
+        if !in_code && i + 1 < len && chars[i] == '*' && chars[i + 1] == '*' {
+            in_bold = !in_bold;
+            if in_bold {
+                out.push_str("\x1b[1m");
+            } else {
+                out.push_str("\x1b[0m");
+            }
+            i += 2;
+            continue;
+        }
+        out.push(chars[i]);
+        i += 1;
+    }
+
+    if in_bold || in_code {
+        out.push_str("\x1b[0m");
+    }
+    out
 }
 
 fn prev_char_boundary(s: &str, idx: usize) -> usize {
