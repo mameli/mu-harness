@@ -72,15 +72,15 @@ mu models --json
 
 ## Comparison with Pi
 
-Measured on Apple Silicon macOS against `pi 1.10.0` using the same GitHub Copilot Enterprise account, the same Italian dictation prompt, the same system prompt, and hermetic flags with no tools and no session across 3 runs each:
+Measured on Apple Silicon macOS against `pi 1.10.0` using the same GitHub Copilot Enterprise account, the same Italian dictation prompt, the same system prompt, and hermetic flags with no tools and no session. Runs were interleaved (`n=20` for `--version`, `n=10` for one-shot) using `/usr/bin/time -l`:
 
 | Metric | `pi` 1.10.0 | `mu` 0.1.2 |
 | :--- | :---: | :---: |
-| Cold start (`--version`) | 159 ms | 5.4 ms (29x faster) |
-| Peak RAM (`--version`) | 102 MB | 2.7 MB (38x less) |
-| Local CPU overhead per run | 0.35 s (Node/JS) | under 0.01 s (Rust) |
-| Peak RAM (one-shot) | 135.6 MB | 13.6 MB (10x less) |
-| One-shot (`copilot/gpt-5.6-luna`, reasoning off) | 1.42 s avg (1.03 to 2.15 s) | 1.27 s avg (0.99 to 1.78 s, -11%) |
+| Cold start (`--version`, median, `n=20`) | 157.2 ms | 9.1 ms (17x faster) |
+| Peak RAM (`--version`, median) | 102.4 MB | 2.7 MB (37x less) |
+| Local CPU per one-shot (mean, `n=10`) | 355 ms (Node/JS) | 6 ms (Rust, 59x less) |
+| Peak RAM per one-shot (median) | 134.1 MB | 13.7 MB (10x less) |
+| One-shot (`copilot/gpt-5.6-luna`, reasoning off, `n=10`) | 1.10 s median (1.06 to 1.26 s) | 0.94 s median (0.91 to 1.01 s, -15%) |
 | Runtime and size | Node.js and npm packages | Single binary (3.4 MB) |
 | Hermetic isolation | 7 flags, settings next to auth | `--no-tools --no-session --no-config`, isolated `auth.json` |
 | Agent tools | `bash`, `read`, `write`, `edit`, extensions, skills | One stateless `bash` tool, streaming spill-to-file, meter |

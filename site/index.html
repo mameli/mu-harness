@@ -111,54 +111,54 @@
     <section class="section">
       <h2>Measured overhead</h2>
       <p>
-        Measured on Apple Silicon macOS against <code>pi 1.10.0</code> using the same account, prompt, system prompt, and hermetic flags across 3 runs each.
+        Measured on Apple Silicon macOS against <code>pi 1.10.0</code> using the same account, prompt, system prompt, and hermetic flags. Runs were interleaved (20 runs for <code>--version</code>, 10 runs for one-shot) with <code>/usr/bin/time -l</code>.
       </p>
 
       <div tabindex="0" role="region" aria-labelledby="bench-caption" class="table-wrapper">
         <table>
-          <caption id="bench-caption">Comparison between pi 1.10.0 and mu</caption>
+          <caption id="bench-caption">Interleaved comparison between pi 1.10.0 and mu 0.1.2</caption>
           <thead>
             <tr>
               <th scope="col">Metric</th>
               <th scope="col">pi 1.10.0</th>
-              <th scope="col">mu</th>
+              <th scope="col">mu 0.1.2</th>
             </tr>
           </thead>
           <tbody>
             <tr>
-              <th scope="row">Cold start (<code>--version</code>)</th>
-              <td data-label="pi 1.10.0">159 ms</td>
-              <td data-label="mu"><strong>5.4 ms</strong> (29x faster)</td>
+              <th scope="row">Cold start (<code>--version</code>, median)</th>
+              <td data-label="pi 1.10.0">157.2 ms</td>
+              <td data-label="mu 0.1.2"><strong>9.1 ms</strong> (17x faster)</td>
             </tr>
             <tr>
-              <th scope="row">Peak RAM (<code>--version</code>)</th>
-              <td data-label="pi 1.10.0">102 MB</td>
-              <td data-label="mu"><strong>2.7 MB</strong> (38x less)</td>
+              <th scope="row">Peak RAM (<code>--version</code>, median)</th>
+              <td data-label="pi 1.10.0">102.4 MB</td>
+              <td data-label="mu 0.1.2"><strong>2.7 MB</strong> (37x less)</td>
             </tr>
             <tr>
-              <th scope="row">Local CPU overhead per run</th>
-              <td data-label="pi 1.10.0">0.35 s (Node/JS)</td>
-              <td data-label="mu"><strong>under 0.01 s</strong> (Rust)</td>
+              <th scope="row">Local CPU per one-shot (mean)</th>
+              <td data-label="pi 1.10.0">355 ms (Node/JS)</td>
+              <td data-label="mu 0.1.2"><strong>6 ms</strong> (Rust, 59x less)</td>
             </tr>
             <tr>
-              <th scope="row">Peak RAM (one-shot)</th>
-              <td data-label="pi 1.10.0">135.6 MB</td>
-              <td data-label="mu"><strong>13.6 MB</strong> (10x less)</td>
+              <th scope="row">Peak RAM per one-shot (median)</th>
+              <td data-label="pi 1.10.0">134.1 MB</td>
+              <td data-label="mu 0.1.2"><strong>13.7 MB</strong> (10x less)</td>
             </tr>
             <tr>
               <th scope="row">One-shot (<code>copilot/gpt-5.6-luna</code>, reasoning off)</th>
-              <td data-label="pi 1.10.0">1.42 s avg</td>
-              <td data-label="mu"><strong>1.27 s avg</strong> (-11%)</td>
+              <td data-label="pi 1.10.0">1.10 s median (1.06 to 1.26 s)</td>
+              <td data-label="mu 0.1.2"><strong>0.94 s median</strong> (0.91 to 1.01 s, -15%)</td>
             </tr>
             <tr>
               <th scope="row">Runtime and size</th>
               <td data-label="pi 1.10.0">Node.js and npm packages</td>
-              <td data-label="mu">Single binary (3.4 MB)</td>
+              <td data-label="mu 0.1.2">Single binary (3.4 MB)</td>
             </tr>
             <tr>
               <th scope="row">Hermetic isolation</th>
               <td data-label="pi 1.10.0">7 flags</td>
-              <td data-label="mu"><code>--no-tools --no-session --no-config</code></td>
+              <td data-label="mu 0.1.2"><code>--no-tools --no-session --no-config</code></td>
             </tr>
           </tbody>
         </table>
