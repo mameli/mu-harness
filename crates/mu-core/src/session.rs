@@ -115,19 +115,76 @@ impl SessionHandle {
         }
     }
 
+    /// Find the most recently updated non-empty session for `cwd`.
+    /// Reads only line 1 (`Meta`) + mtime to rank candidates, then loads messages
+    /// only for the newest candidate (falling back if empty).
     pub fn find_latest_for_cwd(cwd: &Path) -> Result<Option<(Self, Vec<Message>)>, CoreError> {
-        let Some(latest) = Self::list_for_cwd(cwd)?.into_iter().next() else {
+        let dir = paths::sessions_dir()?;
+        if !dir.exists() {
             return Ok(None);
-        };
-        let messages = load_messages(&latest.path)?;
-        Ok(Some((
-            Self {
-                id: latest.id,
-                path: latest.path,
-                pending_meta: None,
-            },
-            messages,
-        )))
+        }
+        let target_cwd = cwd.to_string_lossy().to_string();
+        let mut candidates: Vec<(u64, u64, String, PathBuf)> = Vec::new();
+        let mut line = String::new();
+
+        for entry in fs::read_dir(&dir)? {
+            let entry = entry?;
+            let path = entry.path();
+            if path.extension().and_then(|e| e.to_str()) != Some("jsonl") {
+                continue;
+            }
+            let Ok(file) = File::open(&path) else {
+                continue;
+            };
+            let mut reader = BufReader::new(file);
+            line.clear();
+            let Ok(n) = reader.read_line(&mut line) else {
+                continue;
+            };
+            if n == 0 {
+                continue;
+            }
+            let Ok(SessionRecord::Meta {
+                id,
+                cwd: meta_cwd,
+                created_at,
+                ..
+            }) = serde_json::from_str::<SessionRecord>(line.trim())
+            else {
+                continue;
+            };
+            if meta_cwd != target_cwd {
+                continue;
+            }
+            let updated_at = fs::metadata(&path)
+                .ok()
+                .and_then(|m| m.modified().ok())
+                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                .map(|d| d.as_secs())
+                .unwrap_or(created_at);
+            candidates.push((updated_at, created_at, id, path));
+        }
+
+        candidates.sort_by(|a, b| (b.0, b.1, &b.2).cmp(&(a.0, a.1, &a.2)));
+
+        for (_, _, id, path) in candidates {
+            let Ok(messages) = load_messages(&path) else {
+                continue;
+            };
+            if messages.is_empty() {
+                continue;
+            }
+            return Ok(Some((
+                Self {
+                    id,
+                    path,
+                    pending_meta: None,
+                },
+                messages,
+            )));
+        }
+
+        Ok(None)
     }
 
     /// List non-empty sessions belonging to `cwd`, sorted newest-first.

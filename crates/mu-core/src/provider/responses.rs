@@ -3,9 +3,67 @@ use crate::events::Event;
 use crate::provider::{CompletionRequest, EndpointConfig, TurnOutput};
 use crate::types::{Role, ToolCallData, Usage};
 use futures_util::StreamExt;
+use serde::Serialize;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use tokio::sync::mpsc;
+
+#[derive(Serialize)]
+struct ResponsesBody<'a> {
+    model: &'a str,
+    instructions: &'a str,
+    input: Vec<ResponsesInputItem<'a>>,
+    stream: bool,
+    store: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    tools: Vec<ResponsesTool<'a>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reasoning: Option<ReasoningEffort<'static>>,
+}
+
+#[derive(Serialize)]
+struct ReasoningEffort<'a> {
+    effort: &'a str,
+}
+
+#[derive(Serialize)]
+struct ResponsesTool<'a> {
+    r#type: &'static str,
+    name: &'a str,
+    description: &'a str,
+    parameters: &'a Value,
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+enum ResponsesInputItem<'a> {
+    User {
+        role: &'static str,
+        content: [ContentPart<'a>; 1],
+    },
+    AssistantMessage {
+        r#type: &'static str,
+        role: &'static str,
+        content: [ContentPart<'a>; 1],
+    },
+    FunctionCall {
+        r#type: &'static str,
+        call_id: &'a str,
+        name: &'a str,
+        arguments: String,
+    },
+    FunctionCallOutput {
+        r#type: &'static str,
+        call_id: &'a str,
+        output: &'a str,
+    },
+}
+
+#[derive(Serialize)]
+struct ContentPart<'a> {
+    r#type: &'static str,
+    text: &'a str,
+}
 
 #[derive(Default)]
 struct PendingResponsesCall {
@@ -23,7 +81,7 @@ pub async fn stream_responses(
     let url = format!("{}/responses", endpoint.base_url.trim_end_matches('/'));
 
     let mut instructions = String::new();
-    let mut input_items: Vec<Value> = Vec::new();
+    let mut input_items: Vec<ResponsesInputItem<'_>> = Vec::with_capacity(request.messages.len());
 
     for msg in request.messages {
         match msg.role {
@@ -34,65 +92,68 @@ pub async fn stream_responses(
                 instructions.push_str(&msg.content);
             }
             Role::User => {
-                input_items.push(json!({
-                    "role": "user",
-                    "content": [{ "type": "input_text", "text": msg.content }],
-                }));
+                input_items.push(ResponsesInputItem::User {
+                    role: "user",
+                    content: [ContentPart {
+                        r#type: "input_text",
+                        text: &msg.content,
+                    }],
+                });
             }
             Role::Assistant => {
                 if !msg.content.is_empty() {
-                    input_items.push(json!({
-                        "type": "message",
-                        "role": "assistant",
-                        "content": [{ "type": "output_text", "text": msg.content }],
-                    }));
+                    input_items.push(ResponsesInputItem::AssistantMessage {
+                        r#type: "message",
+                        role: "assistant",
+                        content: [ContentPart {
+                            r#type: "output_text",
+                            text: &msg.content,
+                        }],
+                    });
                 }
                 for tc in &msg.tool_calls {
-                    input_items.push(json!({
-                        "type": "function_call",
-                        "call_id": tc.id,
-                        "name": tc.name,
-                        "arguments": tc.arguments.to_string(),
-                    }));
+                    input_items.push(ResponsesInputItem::FunctionCall {
+                        r#type: "function_call",
+                        call_id: &tc.id,
+                        name: &tc.name,
+                        arguments: tc.arguments.to_string(),
+                    });
                 }
             }
             Role::Tool => {
-                input_items.push(json!({
-                    "type": "function_call_output",
-                    "call_id": msg.tool_call_id.clone().unwrap_or_default(),
-                    "output": msg.content,
-                }));
+                input_items.push(ResponsesInputItem::FunctionCallOutput {
+                    r#type: "function_call_output",
+                    call_id: msg.tool_call_id.as_deref().unwrap_or(""),
+                    output: &msg.content,
+                });
             }
         }
     }
 
-    let mut body = json!({
-        "model": request.model,
-        "instructions": instructions,
-        "input": input_items,
-        "stream": true,
-        "store": false,
-    });
+    let tools: Vec<ResponsesTool<'_>> = request
+        .tools
+        .iter()
+        .map(|t| ResponsesTool {
+            r#type: "function",
+            name: &t.name,
+            description: &t.description,
+            parameters: &t.parameters,
+        })
+        .collect();
 
-    if !request.tools.is_empty() {
-        let tools_json: Vec<Value> = request
-            .tools
-            .iter()
-            .map(|t| {
-                json!({
-                    "type": "function",
-                    "name": t.name,
-                    "description": t.description,
-                    "parameters": t.parameters,
-                })
-            })
-            .collect();
-        body["tools"] = Value::Array(tools_json);
-    }
-
-    if let Some(level) = request.reasoning {
-        body["reasoning"] = json!({ "effort": level.as_wire_effort() });
-    }
+    let body = ResponsesBody {
+        model: request.model,
+        instructions: &instructions,
+        input: input_items,
+        stream: true,
+        store: false,
+        tools,
+        reasoning: request
+            .reasoning
+            .map(|level| ReasoningEffort {
+                effort: level.as_wire_effort(),
+            }),
+    };
 
     let mut req_builder = client.post(&url).json(&body);
     if let Some(token) = &endpoint.bearer_token {

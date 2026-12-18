@@ -216,3 +216,47 @@ fn bash_large_output_spills_to_temp_file_and_truncates_inline() {
     assert!(spilled_contents.len() >= 50_000);
     let _ = std::fs::remove_file(path_str);
 }
+
+#[test]
+fn bash_stderr_before_stdout_keeps_streams_separated() {
+    let server = MockServer::start_queue(vec![
+        MockResponse::sse(&[
+            r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_err_first","type":"function","function":{"name":"bash","arguments":"{\"command\":\"echo err_line >&2; sleep 0.05; echo out_line\"}"}}]},"finish_reason":"tool_calls"}]}"#,
+        ]),
+        MockResponse::sse(&[
+            r#"{"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}"#,
+        ]),
+    ]);
+
+    let env = TestEnv::new();
+    let out = env
+        .cmd()
+        .env("OPENROUTER_API_KEY", "sk-key")
+        .env("MU_OPENROUTER_BASE_URL", &server.base_url)
+        .args([
+            "-p",
+            "stderr first",
+            "--no-session",
+            "--model",
+            "openrouter/test/m",
+        ])
+        .output()
+        .unwrap();
+
+    assert_eq!(out.status.code(), Some(0));
+    let body1 = server.recorded()[1].json_body();
+    let tool_msg = body1["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["role"] == "tool")
+        .unwrap();
+    let content = tool_msg["content"].as_str().unwrap();
+    let out_pos = content.find("out_line").expect("stdout missing");
+    let marker_pos = content.find("[stderr]\n").expect("[stderr] marker missing");
+    let err_pos = content.find("err_line").expect("stderr missing");
+    assert!(
+        out_pos < marker_pos && marker_pos < err_pos,
+        "expected stdout before [stderr] marker, got: {content}"
+    );
+}

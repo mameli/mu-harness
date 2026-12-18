@@ -2,7 +2,7 @@ use crate::types::ToolDefinition;
 use serde_json::json;
 use std::collections::VecDeque;
 use std::fs::File;
-use std::io::{BufWriter, Write};
+use std::io::{BufReader, BufWriter, Read, Write};
 use std::path::Path;
 use std::process::Stdio;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -12,7 +12,7 @@ use tokio::process::Command;
 
 pub const SPILL_THRESHOLD_BYTES: usize = 32 * 1024;
 const PREVIEW_HALF_BYTES: usize = 8 * 1024;
-const READ_CHUNK_BYTES: usize = 8 * 1024;
+const READ_CHUNK_BYTES: usize = 64 * 1024;
 static SPILL_SEQ: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Debug, Clone)]
@@ -119,6 +119,33 @@ impl BoundedSpillBuffer {
         self.total_bytes += chunk.len();
     }
 
+    fn append_buffer(&mut self, mut other: BoundedSpillBuffer) {
+        if other.is_empty() {
+            return;
+        }
+        if !other.spilled {
+            self.push(&other.inline);
+            return;
+        }
+        if let Some(ref mut writer) = other.spill_file {
+            let _ = writer.flush();
+        }
+        drop(other.spill_file.take());
+        if let Some(path) = other.spill_path.take() {
+            if let Ok(file) = File::open(&path) {
+                let mut reader = BufReader::new(file);
+                let mut buf = vec![0u8; READ_CHUNK_BYTES];
+                loop {
+                    match reader.read(&mut buf) {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => self.push(&buf[..n]),
+                    }
+                }
+            }
+            let _ = std::fs::remove_file(&path);
+        }
+    }
+
     fn transition_to_spill(&mut self) {
         self.spilled = true;
 
@@ -135,7 +162,7 @@ impl BoundedSpillBuffer {
         ));
 
         if let Ok(file) = File::create(&path) {
-            let mut writer = BufWriter::new(file);
+            let mut writer = BufWriter::with_capacity(READ_CHUNK_BYTES, file);
             if writer.write_all(&self.inline).is_ok() {
                 self.spill_path = Some(path.to_string_lossy().to_string());
                 self.spill_file = Some(writer);
@@ -149,7 +176,6 @@ impl BoundedSpillBuffer {
         self.tail = VecDeque::with_capacity(PREVIEW_HALF_BYTES);
         self.tail.extend(&self.inline[tail_start..]);
 
-        // Release inline buffer memory immediately.
         self.inline = Vec::new();
     }
 
@@ -187,7 +213,6 @@ fn utf8_prefix_lossy(bytes: &[u8]) -> String {
     match std::str::from_utf8(bytes) {
         Ok(s) => s.to_string(),
         Err(e) if e.error_len().is_none() => {
-            // Incomplete multibyte sequence at the cut boundary: trim trailing partial bytes.
             String::from_utf8_lossy(&bytes[..e.valid_up_to()]).into_owned()
         }
         Err(_) => String::from_utf8_lossy(bytes).into_owned(),
@@ -195,12 +220,25 @@ fn utf8_prefix_lossy(bytes: &[u8]) -> String {
 }
 
 fn utf8_suffix_lossy(bytes: &[u8]) -> String {
-    // Skip at most 3 leading UTF-8 continuation bytes (0b10xxxxxx) at the cut boundary.
     let mut start = 0;
     while start < bytes.len() && start < 3 && (bytes[start] & 0b1100_0000) == 0b1000_0000 {
         start += 1;
     }
     String::from_utf8_lossy(&bytes[start..]).into_owned()
+}
+
+async fn drain_pipe<R: AsyncReadExt + Unpin>(mut pipe: Option<R>) -> BoundedSpillBuffer {
+    let mut collector = BoundedSpillBuffer::new();
+    if let Some(ref mut reader) = pipe {
+        let mut buf = vec![0u8; READ_CHUNK_BYTES];
+        loop {
+            match reader.read(&mut buf).await {
+                Ok(0) | Err(_) => break,
+                Ok(n) => collector.push(&buf[..n]),
+            }
+        }
+    }
+    collector
 }
 
 pub async fn run_bash(command: &str, cwd: &Path, timeout_secs: u64) -> BashResult {
@@ -233,60 +271,8 @@ pub async fn run_bash(command: &str, cwd: &Path, timeout_secs: u64) -> BashResul
     };
 
     let child_pid = child.id();
-    let mut stdout_pipe = child.stdout.take();
-    let mut stderr_pipe = child.stderr.take();
-
-    let (tx, mut rx) = tokio::sync::mpsc::channel::<(bool, Vec<u8>)>(16);
-
-    let tx_out = tx.clone();
-    let stdout_task = tokio::spawn(async move {
-        if let Some(ref mut out) = stdout_pipe {
-            let mut buf = vec![0u8; READ_CHUNK_BYTES];
-            loop {
-                match out.read(&mut buf).await {
-                    Ok(0) | Err(_) => break,
-                    Ok(n) => {
-                        if tx_out.send((false, buf[..n].to_vec())).await.is_err() {
-                            break;
-                        }
-                    }
-                }
-            }
-        }
-    });
-
-    let tx_err = tx;
-    let stderr_task = tokio::spawn(async move {
-        if let Some(ref mut err) = stderr_pipe {
-            let mut buf = vec![0u8; READ_CHUNK_BYTES];
-            loop {
-                match err.read(&mut buf).await {
-                    Ok(0) | Err(_) => break,
-                    Ok(n) => {
-                        if tx_err.send((true, buf[..n].to_vec())).await.is_err() {
-                            break;
-                        }
-                    }
-                }
-            }
-        }
-    });
-
-    let collector_task = tokio::spawn(async move {
-        let mut collector = BoundedSpillBuffer::new();
-        let mut saw_stderr = false;
-        while let Some((is_stderr, chunk)) = rx.recv().await {
-            if is_stderr && !saw_stderr {
-                saw_stderr = true;
-                if !collector.is_empty() && !collector.ends_with_newline() {
-                    collector.push(b"\n");
-                }
-                collector.push(b"[stderr]\n");
-            }
-            collector.push(&chunk);
-        }
-        collector
-    });
+    let stdout_task = tokio::spawn(drain_pipe(child.stdout.take()));
+    let stderr_task = tokio::spawn(drain_pipe(child.stderr.take()));
 
     let wait_res =
         tokio::time::timeout(Duration::from_secs(timeout_secs.max(1)), child.wait()).await;
@@ -304,22 +290,31 @@ pub async fn run_bash(command: &str, cwd: &Path, timeout_secs: u64) -> BashResul
         }
     };
 
-    let _ = stdout_task.await;
-    let _ = stderr_task.await;
-    let mut collector = collector_task
+    let mut out_buf = stdout_task
+        .await
+        .unwrap_or_else(|_| BoundedSpillBuffer::new());
+    let err_buf = stderr_task
         .await
         .unwrap_or_else(|_| BoundedSpillBuffer::new());
     let duration_ms = started.elapsed().as_millis() as u64;
 
-    if timed_out {
-        if !collector.is_empty() && !collector.ends_with_newline() {
-            collector.push(b"\n");
+    if !err_buf.is_empty() {
+        if !out_buf.is_empty() && !out_buf.ends_with_newline() {
+            out_buf.push(b"\n");
         }
-        let msg = format!("[timed out after {timeout_secs}s]");
-        collector.push(msg.as_bytes());
+        out_buf.push(b"[stderr]\n");
+        out_buf.append_buffer(err_buf);
     }
 
-    let (output_for_model, spilled_path) = collector.finish();
+    if timed_out {
+        if !out_buf.is_empty() && !out_buf.ends_with_newline() {
+            out_buf.push(b"\n");
+        }
+        let msg = format!("[timed out after {timeout_secs}s]");
+        out_buf.push(msg.as_bytes());
+    }
+
+    let (output_for_model, spilled_path) = out_buf.finish();
     let output_preview = make_short_preview(&output_for_model, 240);
 
     BashResult {

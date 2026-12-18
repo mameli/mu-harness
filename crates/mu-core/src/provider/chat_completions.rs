@@ -3,9 +3,73 @@ use crate::events::Event;
 use crate::provider::{CompletionRequest, EndpointConfig, TurnOutput};
 use crate::types::{Message, Role, ToolCallData, Usage};
 use futures_util::StreamExt;
+use serde::Serialize;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use tokio::sync::mpsc;
+
+#[derive(Serialize)]
+struct ChatCompletionsBody<'a> {
+    model: &'a str,
+    messages: Vec<WireMessage<'a>>,
+    stream: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    tools: Vec<WireTool<'a>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reasoning: Option<OpenRouterReasoning>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reasoning_effort: Option<&'static str>,
+}
+
+#[derive(Serialize)]
+struct OpenRouterReasoning {
+    effort: &'static str,
+}
+
+#[derive(Serialize)]
+struct WireTool<'a> {
+    r#type: &'static str,
+    function: WireToolFunction<'a>,
+}
+
+#[derive(Serialize)]
+struct WireToolFunction<'a> {
+    name: &'a str,
+    description: &'a str,
+    parameters: &'a Value,
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+enum WireMessage<'a> {
+    Simple {
+        role: &'static str,
+        content: &'a str,
+    },
+    AssistantWithTools {
+        role: &'static str,
+        content: Option<&'a str>,
+        tool_calls: Vec<WireToolCall<'a>>,
+    },
+    Tool {
+        role: &'static str,
+        tool_call_id: &'a str,
+        content: &'a str,
+    },
+}
+
+#[derive(Serialize)]
+struct WireToolCall<'a> {
+    id: &'a str,
+    r#type: &'static str,
+    function: WireToolCallFunction<'a>,
+}
+
+#[derive(Serialize)]
+struct WireToolCallFunction<'a> {
+    name: &'a str,
+    arguments: String,
+}
 
 #[derive(Default)]
 struct PendingToolCall {
@@ -25,40 +89,40 @@ pub async fn stream_chat_completions(
         endpoint.base_url.trim_end_matches('/')
     );
 
-    let messages_json: Vec<Value> = request.messages.iter().map(serialize_message).collect();
+    let messages: Vec<WireMessage<'_>> = request.messages.iter().map(borrow_message).collect();
+    let tools: Vec<WireTool<'_>> = request
+        .tools
+        .iter()
+        .map(|t| WireTool {
+            r#type: "function",
+            function: WireToolFunction {
+                name: &t.name,
+                description: &t.description,
+                parameters: &t.parameters,
+            },
+        })
+        .collect();
 
-    let mut body = json!({
-        "model": request.model,
-        "messages": messages_json,
-        "stream": true,
-    });
-
-    if !request.tools.is_empty() {
-        let tools_json: Vec<Value> = request
-            .tools
-            .iter()
-            .map(|t| {
-                json!({
-                    "type": "function",
-                    "function": {
-                        "name": t.name,
-                        "description": t.description,
-                        "parameters": t.parameters,
-                    }
-                })
-            })
-            .collect();
-        body["tools"] = Value::Array(tools_json);
-    }
-
-    if let Some(level) = request.reasoning {
-        let effort = level.as_wire_effort();
-        if endpoint.is_openrouter || endpoint.base_url.contains("openrouter.ai") {
-            body["reasoning"] = json!({ "effort": effort });
-        } else {
-            body["reasoning_effort"] = Value::String(effort.to_string());
+    let (reasoning, reasoning_effort) = match request.reasoning {
+        Some(level) => {
+            let effort = level.as_wire_effort();
+            if endpoint.is_openrouter || endpoint.base_url.contains("openrouter.ai") {
+                (Some(OpenRouterReasoning { effort }), None)
+            } else {
+                (None, Some(effort))
+            }
         }
-    }
+        None => (None, None),
+    };
+
+    let body = ChatCompletionsBody {
+        model: request.model,
+        messages,
+        stream: true,
+        tools,
+        reasoning,
+        reasoning_effort,
+    };
 
     let mut req_builder = client.post(&url).json(&body);
     if let Some(token) = &endpoint.bearer_token {
@@ -230,49 +294,51 @@ pub async fn stream_chat_completions(
     })
 }
 
-fn serialize_message(msg: &Message) -> Value {
+fn borrow_message(msg: &Message) -> WireMessage<'_> {
     match msg.role {
-        Role::System => json!({
-            "role": "system",
-            "content": msg.content,
-        }),
-        Role::User => json!({
-            "role": "user",
-            "content": msg.content,
-        }),
+        Role::System => WireMessage::Simple {
+            role: "system",
+            content: &msg.content,
+        },
+        Role::User => WireMessage::Simple {
+            role: "user",
+            content: &msg.content,
+        },
         Role::Assistant => {
             if msg.tool_calls.is_empty() {
-                json!({
-                    "role": "assistant",
-                    "content": msg.content,
-                })
+                WireMessage::Simple {
+                    role: "assistant",
+                    content: &msg.content,
+                }
             } else {
-                let calls: Vec<Value> = msg
+                let calls = msg
                     .tool_calls
                     .iter()
-                    .map(|tc| {
-                        json!({
-                            "id": tc.id,
-                            "type": "function",
-                            "function": {
-                                "name": tc.name,
-                                "arguments": tc.arguments.to_string(),
-                            }
-                        })
+                    .map(|tc| WireToolCall {
+                        id: &tc.id,
+                        r#type: "function",
+                        function: WireToolCallFunction {
+                            name: &tc.name,
+                            arguments: tc.arguments.to_string(),
+                        },
                     })
                     .collect();
-                json!({
-                    "role": "assistant",
-                    "content": if msg.content.is_empty() { Value::Null } else { Value::String(msg.content.clone()) },
-                    "tool_calls": calls,
-                })
+                WireMessage::AssistantWithTools {
+                    role: "assistant",
+                    content: if msg.content.is_empty() {
+                        None
+                    } else {
+                        Some(&msg.content)
+                    },
+                    tool_calls: calls,
+                }
             }
         }
-        Role::Tool => json!({
-            "role": "tool",
-            "tool_call_id": msg.tool_call_id.clone().unwrap_or_default(),
-            "content": msg.content,
-        }),
+        Role::Tool => WireMessage::Tool {
+            role: "tool",
+            tool_call_id: msg.tool_call_id.as_deref().unwrap_or(""),
+            content: &msg.content,
+        },
     }
 }
 
