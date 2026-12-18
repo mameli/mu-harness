@@ -7,6 +7,7 @@
   <title>mu — Fast, minimal personal agent harness</title>
   <meta name="description" content="A ~6 MB native Rust agent harness with ~4–7 ms cold start, a single stateless bash tool, isolated OAuth credentials, and hermetic CLI mode.">
   <link rel="icon" href="logo.svg" type="image/svg+xml">
+  <link rel="preload" href="fonts/EBGaramond-Regular.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -45,6 +46,13 @@
           <a class="button-primary" href="docs.html">Read the guide</a>
           <a class="button-secondary" href="https://github.com/mameli/mu-harness">View source</a>
         </div>
+      </div>
+
+      <div class="name-note" aria-label="Meaning of the name mu">
+        <p>
+          <strong>Why <em>mu</em> (μ)?</strong> In the Greek alphabet, <strong>μ</strong> (mu) is the twelfth letter and the international SI prefix for <em>micro</em> (10<sup>−6</sup>).
+          The name reflects the design goal: a micro agent harness — small enough in footprint, startup time, and surface area to sit unobtrusively inside your terminal or host apps, and a quiet companion to <a href="https://pi.dev/">Pi</a> (π), which inspired its hermetic CLI discipline.
+        </p>
       </div>
 
       <div class="terminal" aria-label="Quick start commands">
@@ -151,7 +159,7 @@
 
   <footer class="site-footer">
     <div class="footer-inner">
-      <span>mu-harness · MIT License</span>
+      <span>mu-harness · by <a href="https://mameli.dev">Filippo Mameli</a> · MIT License</span>
       <div class="footer-links">
         <a href="docs.html">Usage guide</a>
         <a href="https://github.com/mameli/mu-harness">GitHub</a>

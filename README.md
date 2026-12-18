@@ -6,7 +6,11 @@
 
 A fast, minimal personal agent harness in Rust (~5.8 MB single binary, ~4–7 ms cold start).
 
+**Why `mu` (μ)?** In the Greek alphabet, **μ** (*mu*) is the international SI prefix for **micro** ($10^{-6}$). The name captures the design goal: a micro agent harness small enough in binary size, startup latency, and surface area to stay out of the way in both interactive terminal sessions and host apps — and a natural companion to [Pi](https://pi.dev/) (π), which inspired its hermetic CLI discipline.
+
 It combines [FreeHand](https://github.com/microsoft/FreeHand)'s minimal core (tiny system prompt, single stateless `bash` tool, append-only JSONL sessions, transparent per-turn meter) with [Pi](https://pi.dev/)'s hermetic CLI discipline (`--no-tools --no-session --no-config`, clean `stdout`/`stderr` separation) — built for everyday terminal work and fast, isolated runs from [Dimmela](https://github.com/mameli/Dimmela) and [Takku](https://github.com/mameli/Takku).
+
+**Docs & guide:** [mameli.github.io/mu-harness](https://mameli.github.io/mu-harness/)
 
 ## Install & Quick Start
 
