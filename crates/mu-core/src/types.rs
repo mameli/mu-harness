@@ -87,12 +87,6 @@ impl ModelRef {
         (trimmed, None)
     }
 
-    pub fn parse_with_reasoning(spec: &str) -> Result<(Self, Option<ReasoningLevel>), CoreError> {
-        let (base, reasoning) = Self::split_reasoning_suffix(spec);
-        let model_ref = Self::parse(base)?;
-        Ok((model_ref, reasoning))
-    }
-
     pub fn display(&self) -> String {
         format!("{}/{}", self.provider, self.model)
     }

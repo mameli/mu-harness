@@ -600,43 +600,22 @@ async fn run_interactive_tui(
     };
     let persist_history = !opts.no_config && !no_session;
     let mut history = load_prompt_history(persist_history);
+    let mut pending_initial = initial_prompt
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
 
     tui::print_welcome_banner(&status);
-
-    if let Some(first) = initial_prompt
-        && !first.trim().is_empty()
-    {
-        let trimmed = first.trim().to_string();
-        if history.last().map(String::as_str) != Some(trimmed.as_str()) {
-            history.push(trimmed.clone());
-            append_prompt_history(persist_history, &trimmed);
-        }
-        tui::print_user_echo(&trimmed);
-        let expanded = expand_at_files(&trimmed, &opts.cwd);
-        let started = Instant::now();
-        match run_single_turn(opts, session_handle, messages, expanded, false, !opts.no_tools, true)
-            .await
-        {
-            Ok(usage) => {
-                status.total_tokens = usage.input_tokens + usage.output_tokens;
-                status.last_elapsed_ms = Some(started.elapsed().as_millis() as u64);
-            }
-            Err(CoreError::Interrupted) => {
-                eprintln!("\n[interrupted]");
-            }
-            Err(err) => {
-                eprintln!("error: {err}");
-            }
-        }
-    }
 
     loop {
         status.model_display = model_ref.display();
         status.reasoning = opts.reasoning;
 
-        let prompt = match tui::read_inline_prompt(&mut status, &history)? {
-            tui::PromptAction::Exit => break,
-            tui::PromptAction::Submit(p) => p,
+        let (prompt, from_initial) = match pending_initial.take() {
+            Some(first) => (first, true),
+            None => match tui::read_inline_prompt(&mut status, &history)? {
+                tui::PromptAction::Exit => break,
+                tui::PromptAction::Submit(p) => (p, false),
+            },
         };
         opts.reasoning = status.reasoning;
 
@@ -645,35 +624,37 @@ async fn run_interactive_tui(
             append_prompt_history(persist_history, &prompt);
         }
 
-        match handle_slash_command(
-            &prompt,
-            config,
-            model_ref,
-            opts,
-            session_handle,
-            messages,
-            no_session,
-            true,
-        )
-        .await
-        {
-            Ok(SlashOutcome::Exit) => break,
-            Ok(SlashOutcome::Handled) => {
-                if prompt.trim() == "/clear" || prompt.trim() == "/resume" {
-                    status.total_tokens = 0;
-                    status.last_elapsed_ms = None;
+        if !from_initial {
+            match handle_slash_command(
+                &prompt,
+                config,
+                model_ref,
+                opts,
+                session_handle,
+                messages,
+                no_session,
+                true,
+            )
+            .await
+            {
+                Ok(SlashOutcome::Exit) => break,
+                Ok(SlashOutcome::Handled) => {
+                    if prompt.trim() == "/clear" || prompt.trim() == "/resume" {
+                        status.total_tokens = 0;
+                        status.last_elapsed_ms = None;
+                    }
+                    continue;
                 }
-                continue;
+                Ok(SlashOutcome::NotSlash) => {}
+                Err(err) => {
+                    eprintln!("error: {err}");
+                    continue;
+                }
             }
-            Ok(SlashOutcome::NotSlash) => {}
-            Err(err) => {
-                eprintln!("error: {err}");
-                continue;
-            }
-        }
 
-        if handle_shell_escape(&prompt, opts, session_handle, messages).await? {
-            continue;
+            if handle_shell_escape(&prompt, opts, session_handle, messages).await? {
+                continue;
+            }
         }
 
         tui::print_user_echo(&prompt);

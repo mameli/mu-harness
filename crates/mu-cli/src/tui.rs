@@ -230,19 +230,23 @@ pub fn read_inline_prompt(
     }
 }
 
-fn clear_composer(prev_rows: &mut u16) -> io::Result<()> {
-    let mut out = io::stderr().lock();
-    if *prev_rows > 0 {
+fn rewind_and_clear(out: &mut impl Write, prev_rows: u16) -> io::Result<()> {
+    if prev_rows > 0 {
         execute!(
             out,
-            MoveUp(*prev_rows),
+            MoveUp(prev_rows),
             MoveToColumn(0),
             Clear(ClearType::FromCursorDown)
-        )?;
-        *prev_rows = 0;
+        )
     } else {
-        execute!(out, MoveToColumn(0), Clear(ClearType::FromCursorDown))?;
+        execute!(out, MoveToColumn(0), Clear(ClearType::FromCursorDown))
     }
+}
+
+fn clear_composer(prev_rows: &mut u16) -> io::Result<()> {
+    let mut out = io::stderr().lock();
+    rewind_and_clear(&mut out, *prev_rows)?;
+    *prev_rows = 0;
     out.flush()
 }
 
@@ -256,16 +260,7 @@ fn render_composer(
     let width = cols.max(20) as usize;
 
     let mut out = io::stderr().lock();
-    if *prev_rows > 0 {
-        execute!(
-            out,
-            MoveUp(*prev_rows),
-            MoveToColumn(0),
-            Clear(ClearType::FromCursorDown)
-        )?;
-    } else {
-        execute!(out, MoveToColumn(0), Clear(ClearType::FromCursorDown))?;
-    }
+    rewind_and_clear(&mut out, *prev_rows)?;
 
     let rule: String = "─".repeat(width.min(72));
     execute!(
@@ -773,22 +768,13 @@ fn render_picker(
     prev_rows: &mut u16,
 ) -> io::Result<()> {
     let mut out = io::stderr().lock();
-    if *prev_rows > 0 {
-        execute!(
-            out,
-            MoveUp(*prev_rows),
-            MoveToColumn(0),
-            Clear(ClearType::FromCursorDown)
-        )?;
-    } else {
-        execute!(out, MoveToColumn(0), Clear(ClearType::FromCursorDown))?;
-    }
+    rewind_and_clear(&mut out, *prev_rows)?;
 
     let mut rows: u16 = 0;
     execute!(
         out,
         SetForegroundColor(Color::Cyan),
-        Print(format!("{title}")),
+        Print(title),
         SetForegroundColor(Color::DarkGrey),
         Print(" (↑/↓ select, type to filter, Enter confirm, Esc cancel)\r\n"),
         ResetColor,

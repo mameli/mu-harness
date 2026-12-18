@@ -26,8 +26,6 @@ pub enum Event {
     Meter {
         input_tokens: u64,
         output_tokens: u64,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        context_window: Option<u64>,
         turn: u32,
         elapsed_ms: u64,
     },

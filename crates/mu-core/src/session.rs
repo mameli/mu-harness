@@ -116,63 +116,18 @@ impl SessionHandle {
     }
 
     pub fn find_latest_for_cwd(cwd: &Path) -> Result<Option<(Self, Vec<Message>)>, CoreError> {
-        let dir = paths::sessions_dir()?;
-        if !dir.exists() {
+        let Some(latest) = Self::list_for_cwd(cwd)?.into_iter().next() else {
             return Ok(None);
-        }
-        let target_cwd = cwd.to_string_lossy().to_string();
-        let mut best: Option<(u64, PathBuf, String, Vec<Message>)> = None;
-
-        for entry in fs::read_dir(&dir)? {
-            let entry = entry?;
-            let path = entry.path();
-            if path.extension().and_then(|e| e.to_str()) != Some("jsonl") {
-                continue;
-            }
-            let Ok(raw) = fs::read_to_string(&path) else {
-                continue;
-            };
-            let Some(first_line) = raw.lines().next() else {
-                continue;
-            };
-            let Ok(SessionRecord::Meta {
-                id,
-                cwd: meta_cwd,
-                created_at,
-                ..
-            }) = serde_json::from_str::<SessionRecord>(first_line)
-            else {
-                continue;
-            };
-            if meta_cwd != target_cwd {
-                continue;
-            }
-            let Ok(messages) = load_messages(&path) else {
-                continue;
-            };
-            if messages.is_empty() {
-                continue;
-            }
-            let replace = best
-                .as_ref()
-                .is_none_or(|(best_ts, best_path, _, _)| (created_at, &path) > (*best_ts, best_path));
-            if replace {
-                best = Some((created_at, path, id, messages));
-            }
-        }
-
-        if let Some((_, path, id, messages)) = best {
-            Ok(Some((
-                Self {
-                    id,
-                    path,
-                    pending_meta: None,
-                },
-                messages,
-            )))
-        } else {
-            Ok(None)
-        }
+        };
+        let messages = load_messages(&latest.path)?;
+        Ok(Some((
+            Self {
+                id: latest.id,
+                path: latest.path,
+                pending_meta: None,
+            },
+            messages,
+        )))
     }
 
     /// List non-empty sessions belonging to `cwd`, sorted newest-first.

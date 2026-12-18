@@ -128,7 +128,6 @@ pub async fn run_agent_turn(
         let _ = events.send(Event::Meter {
             input_tokens: output.usage.input_tokens,
             output_tokens: output.usage.output_tokens,
-            context_window: None,
             turn,
             elapsed_ms,
         });
