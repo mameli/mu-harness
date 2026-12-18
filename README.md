@@ -5,7 +5,7 @@ A fast, minimal personal agent harness in Rust.
 It combines two ideas:
 
 - **FreeHand's minimal core**: a tiny system prompt, a single `bash` tool, transparent append-only JSONL sessions, and an explicit per-turn context meter instead of hidden scaffolding.
-- **Pi's hermetic CLI discipline**: first-class stateless execution (`--no-tools --no-session --no-config`), clean `stdout`/`stderr` separation, fast model/auth discovery, and millisecond cold start — built to integrate cleanly with [Dimmela](../dimmela) and [Takku](../takku) as well as everyday terminal work on macOS and Linux.
+- **Pi's hermetic CLI discipline**: first-class stateless execution (`--no-tools --no-session --no-config`), clean `stdout`/`stderr` separation, fast model/auth discovery, and millisecond cold start — built to integrate cleanly with [Dimmela](https://github.com/mameli/Dimmela) and [Takku](https://github.com/mameli/Takku) as well as everyday terminal work on macOS and Linux.
 
 ## Status
 

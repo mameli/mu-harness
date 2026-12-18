@@ -278,7 +278,7 @@ Location: `$XDG_DATA_HOME/mu-harness/sessions/<timestamp>-<shortid>.jsonl` (fall
 
 ## 9. Integration with Dimmela and Takku
 
-Dimmela ([ADR 0005](../../dimmela/docs/adr/0005-agent-clis-run-with-nothing-of-the-users-setup.md)) and Takku ([ADR 0017](../../takku/docs/adr/0017-agent-clis-run-with-nothing-of-the-users-setup.md)) can invoke `mu` directly as an `AgentCLI` profile:
+Dimmela ([ADR 0005](https://github.com/mameli/Dimmela/blob/main/docs/adr/0005-agent-clis-run-with-nothing-of-the-users-setup.md)) and Takku ([ADR 0017](https://github.com/mameli/Takku/blob/main/docs/adr/0017-agent-clis-run-with-nothing-of-the-users-setup.md)) can invoke `mu` directly as an `AgentCLI` profile:
 
 ```sh
 mu \
