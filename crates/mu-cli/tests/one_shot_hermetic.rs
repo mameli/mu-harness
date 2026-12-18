@@ -205,3 +205,49 @@ fn exit_codes_and_single_line_errors() {
         "error: upstream overloaded"
     );
 }
+
+#[test]
+fn no_tools_does_not_expand_at_file_references() {
+    let server = MockServer::start_queue(vec![MockResponse::sse(&[
+        r#"{"choices":[{"delta":{"content":"OK"},"finish_reason":"stop"}]}"#,
+    ])]);
+
+    let env = TestEnv::new();
+    let secret_path = env.cwd.join("secret.txt");
+    std::fs::write(&secret_path, "TOP_SECRET_CONTENT").unwrap();
+    let prompt_text = format!("Transcript mentioned @secret.txt and @{}", secret_path.display());
+
+    let mut child = env
+        .cmd()
+        .env("OPENROUTER_API_KEY", "sk-test-key")
+        .env("MU_OPENROUTER_BASE_URL", &server.base_url)
+        .args([
+            "--no-tools",
+            "--no-session",
+            "--no-config",
+            "--model",
+            "openrouter/test/model",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+
+    child
+        .stdin
+        .as_mut()
+        .unwrap()
+        .write_all(prompt_text.as_bytes())
+        .unwrap();
+    let output = child.wait_with_output().unwrap();
+
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "OK");
+
+    let body = server.recorded()[0].json_body();
+    let last_msg = body["messages"].as_array().unwrap().last().unwrap();
+    let sent = last_msg["content"].as_str().unwrap();
+    assert_eq!(sent, prompt_text);
+    assert!(!sent.contains("TOP_SECRET_CONTENT"));
+}

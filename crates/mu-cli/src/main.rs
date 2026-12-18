@@ -351,7 +351,11 @@ async fn run(cli: Cli) -> Result<(), CoreError> {
             (None, None) => None,
         };
         let raw_prompt = read_user_prompt(combined_prompt)?;
-        let user_prompt = expand_at_files(&raw_prompt, &opts.cwd);
+        let user_prompt = if opts.no_tools {
+            raw_prompt
+        } else {
+            expand_at_files(&raw_prompt, &opts.cwd)
+        };
         run_single_turn(
             &opts,
             &mut session_handle,
@@ -661,7 +665,11 @@ async fn run_interactive_tui(
         }
 
         tui::print_user_echo(&prompt);
-        let expanded = expand_at_files(&prompt, &opts.cwd);
+        let expanded = if opts.no_tools {
+            prompt.clone()
+        } else {
+            expand_at_files(&prompt, &opts.cwd)
+        };
         let started = Instant::now();
 
         match run_single_turn(opts, session_handle, messages, expanded, false, !opts.no_tools, true)
@@ -787,7 +795,11 @@ async fn run_plain_repl(
     if let Some(first) = initial_prompt
         && !first.trim().is_empty()
     {
-        let expanded = expand_at_files(first.trim(), &opts.cwd);
+        let expanded = if opts.no_tools {
+            first.trim().to_string()
+        } else {
+            expand_at_files(first.trim(), &opts.cwd)
+        };
         match run_single_turn(opts, session_handle, messages, expanded, jsonl, !opts.no_tools, false)
             .await
         {
@@ -846,7 +858,11 @@ async fn run_plain_repl(
             continue;
         }
 
-        let expanded = expand_at_files(trimmed, &opts.cwd);
+        let expanded = if opts.no_tools {
+            trimmed.to_string()
+        } else {
+            expand_at_files(trimmed, &opts.cwd)
+        };
         match run_single_turn(
             opts,
             session_handle,
