@@ -141,9 +141,26 @@ impl BoundedSpillBuffer {
                         Ok(n) => self.push(&buf[..n]),
                     }
                 }
+            } else {
+                self.append_in_memory_preview(other);
             }
             let _ = std::fs::remove_file(&path);
+        } else {
+            self.append_in_memory_preview(other);
         }
+    }
+
+    fn append_in_memory_preview(&mut self, other: BoundedSpillBuffer) {
+        let head = utf8_prefix_lossy(&other.head);
+        let tail_bytes: Vec<u8> = other.tail.into_iter().collect();
+        let tail = utf8_suffix_lossy(&tail_bytes);
+        let notice = format!(
+            "\n... [output truncated ({} bytes total; spill file unavailable)] ...\n",
+            other.total_bytes
+        );
+        self.push(head.as_bytes());
+        self.push(notice.as_bytes());
+        self.push(tail.as_bytes());
     }
 
     fn transition_to_spill(&mut self) {
@@ -271,31 +288,58 @@ pub async fn run_bash(command: &str, cwd: &Path, timeout_secs: u64) -> BashResul
     };
 
     let child_pid = child.id();
-    let stdout_task = tokio::spawn(drain_pipe(child.stdout.take()));
-    let stderr_task = tokio::spawn(drain_pipe(child.stderr.take()));
+    let mut stdout_task = tokio::spawn(drain_pipe(child.stdout.take()));
+    let mut stderr_task = tokio::spawn(drain_pipe(child.stderr.take()));
 
-    let wait_res =
-        tokio::time::timeout(Duration::from_secs(timeout_secs.max(1)), child.wait()).await;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(timeout_secs.max(1));
 
-    let (exit_code, timed_out) = match wait_res {
-        Ok(Ok(status)) => (status.code().unwrap_or(-1), false),
-        Ok(Err(_)) => (-1, false),
+    let (exit_code, timed_out, mut out_buf, err_buf) = match tokio::time::timeout_at(
+        deadline,
+        async {
+            let status = child.wait().await;
+            let out_buf = (&mut stdout_task)
+                .await
+                .unwrap_or_else(|_| BoundedSpillBuffer::new());
+            let err_buf = (&mut stderr_task)
+                .await
+                .unwrap_or_else(|_| BoundedSpillBuffer::new());
+            (status, out_buf, err_buf)
+        },
+    )
+    .await
+    {
+        Ok((Ok(status), out_buf, err_buf)) => {
+            (status.code().unwrap_or(-1), false, out_buf, err_buf)
+        }
+        Ok((Err(_), out_buf, err_buf)) => (-1, false, out_buf, err_buf),
         Err(_) => {
             if let Some(pid) = child_pid {
                 kill_process_group(pid);
             }
             let _ = child.kill().await;
             let _ = child.wait().await;
-            (124, true)
+
+            // Killing the process group closes inherited pipe FDs; bound the final drain
+            // in case a grandchild detached into a separate process group.
+            let drain_limit = Duration::from_millis(200);
+            let out_buf = match tokio::time::timeout(drain_limit, &mut stdout_task).await {
+                Ok(Ok(buf)) => buf,
+                _ => {
+                    stdout_task.abort();
+                    BoundedSpillBuffer::new()
+                }
+            };
+            let err_buf = match tokio::time::timeout(drain_limit, &mut stderr_task).await {
+                Ok(Ok(buf)) => buf,
+                _ => {
+                    stderr_task.abort();
+                    BoundedSpillBuffer::new()
+                }
+            };
+            (124, true, out_buf, err_buf)
         }
     };
 
-    let mut out_buf = stdout_task
-        .await
-        .unwrap_or_else(|_| BoundedSpillBuffer::new());
-    let err_buf = stderr_task
-        .await
-        .unwrap_or_else(|_| BoundedSpillBuffer::new());
     let duration_ms = started.elapsed().as_millis() as u64;
 
     if !err_buf.is_empty() {

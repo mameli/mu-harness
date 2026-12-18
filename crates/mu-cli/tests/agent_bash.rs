@@ -260,3 +260,51 @@ fn bash_stderr_before_stdout_keeps_streams_separated() {
         "expected stdout before [stderr] marker, got: {content}"
     );
 }
+
+#[test]
+fn bash_background_child_holding_pipes_is_bounded_by_timeout() {
+    let server = MockServer::start_queue(vec![
+        MockResponse::sse(&[
+            r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_bg","type":"function","function":{"name":"bash","arguments":"{\"command\":\"sleep 5 &\"}"}}]},"finish_reason":"tool_calls"}]}"#,
+        ]),
+        MockResponse::sse(&[
+            r#"{"choices":[{"delta":{"content":"done"},"finish_reason":"stop"}]}"#,
+        ]),
+    ]);
+
+    let env = TestEnv::new();
+    let started = std::time::Instant::now();
+    let out = env
+        .cmd()
+        .env("OPENROUTER_API_KEY", "sk-key")
+        .env("MU_OPENROUTER_BASE_URL", &server.base_url)
+        .args([
+            "-p",
+            "bg child",
+            "--no-session",
+            "--bash-timeout",
+            "1",
+            "--model",
+            "openrouter/test/m",
+        ])
+        .output()
+        .unwrap();
+
+    assert_eq!(out.status.code(), Some(0));
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(3),
+        "background child holding pipes should time out near 1s, took {:?}",
+        started.elapsed()
+    );
+
+    let body1 = server.recorded()[1].json_body();
+    let tool_msg = body1["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["role"] == "tool")
+        .unwrap();
+    let content = tool_msg["content"].as_str().unwrap();
+    assert!(content.contains("[timed out after 1s]"), "got: {content}");
+    assert!(content.contains("[exit: 124"), "got: {content}");
+}
