@@ -69,6 +69,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "${GITHUB_REF_NAME}" \
+            -R "${{ github.repository }}" \
             artifacts/*.tar.gz \
             artifacts/SHA256SUMS.txt \
             --title "${GITHUB_REF_NAME}" \
