@@ -10,8 +10,16 @@ It combines [FreeHand](https://github.com/microsoft/FreeHand)'s minimal core (ti
 
 ## Install & Quick Start
 
+### Homebrew (macOS & Linux)
+
 ```sh
-cargo install --path crates/mu-cli
+brew install mameli/mu/mu
+```
+
+### Cargo (from Git)
+
+```sh
+cargo install --git https://github.com/mameli/mu-harness mu-cli
 ```
 
 Sign in to your providers (credentials live in an isolated `~/.config/mu-harness/auth.json` with `0600` permissions):
