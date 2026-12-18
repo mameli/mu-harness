@@ -1,14 +1,17 @@
-use clap::{Parser, Subcommand};
+mod tui;
+
 use clap::error::ErrorKind;
+use clap::{Parser, Subcommand};
 use mh_core::{
-    AgentOptions, AuthStore, Config, CoreError, Event, Message, ModelRef, ReasoningLevel,
-    SessionHandle, list_models, login_codex_headless, login_codex_pkce, login_copilot,
-    resolve_builtin_openrouter_endpoint, resolve_codex_endpoint, resolve_copilot_endpoint,
-    run_agent_turn,
+    AgentOptions, AuthStore, Config, CoreError, EndpointConfig, Event, Message, ModelRef,
+    ReasoningLevel, SessionHandle, list_models, login_codex_headless, login_codex_pkce,
+    login_copilot, resolve_builtin_openrouter_endpoint, resolve_codex_endpoint,
+    resolve_copilot_endpoint, run_agent_turn,
 };
 use std::io::{BufRead, IsTerminal, Read, Write};
 use std::process::ExitCode;
 use std::str::FromStr;
+use std::time::Instant;
 use tokio::sync::mpsc;
 
 #[derive(Debug, Parser)]
@@ -147,6 +150,26 @@ async fn main() -> ExitCode {
     }
 }
 
+async fn resolve_endpoint_for_model(
+    config: &Config,
+    auth: &AuthStore,
+    model_ref: &ModelRef,
+) -> Result<EndpointConfig, CoreError> {
+    let stored_key = auth.get_api_key(&model_ref.provider);
+    if let Some(custom) =
+        config.resolve_custom_provider(&model_ref.provider, stored_key.clone())?
+    {
+        return Ok(custom);
+    }
+
+    match model_ref.provider.as_str() {
+        "openrouter" => resolve_builtin_openrouter_endpoint(stored_key),
+        "codex" => resolve_codex_endpoint().await,
+        "copilot" => resolve_copilot_endpoint(Some(&model_ref.model)).await,
+        other => Err(CoreError::Usage(format!("unknown provider '{other}'"))),
+    }
+}
+
 async fn run(cli: Cli) -> Result<(), CoreError> {
     if let Some(cmd) = cli.command {
         return run_subcommand(cmd, cli.no_config).await;
@@ -175,7 +198,7 @@ async fn run(cli: Cli) -> Result<(), CoreError> {
         })?,
     };
 
-    let model_ref = ModelRef::parse(&model_str)?;
+    let mut model_ref = ModelRef::parse(&model_str)?;
     let cli_reasoning = cli
         .reasoning
         .as_deref()
@@ -186,46 +209,32 @@ async fn run(cli: Cli) -> Result<(), CoreError> {
     let cwd = std::env::current_dir()?;
 
     let system_prompt = resolve_system_prompt(cli.system_prompt.as_deref())?;
+    let endpoint = resolve_endpoint_for_model(&config, &auth, &model_ref).await?;
 
-    let stored_key = auth.get_api_key(&model_ref.provider);
-    let endpoint =
-        if let Some(custom) = config.resolve_custom_provider(&model_ref.provider, stored_key.clone())?
-        {
-            custom
-        } else {
-            match model_ref.provider.as_str() {
-                "openrouter" => resolve_builtin_openrouter_endpoint(stored_key)?,
-                "codex" => resolve_codex_endpoint().await?,
-                "copilot" => resolve_copilot_endpoint(Some(&model_ref.model)).await?,
-                other => {
-                    return Err(CoreError::Usage(format!("unknown provider '{other}'")));
-                }
+    let (mut session_handle, mut messages): (Option<SessionHandle>, Vec<Message>) =
+        if cli.no_session {
+            (None, Vec::new())
+        } else if let Some(ref s) = cli.session {
+            let (h, msgs) = SessionHandle::open_or_create(s, &cwd, &model_ref.display())?;
+            (Some(h), msgs)
+        } else if cli.continue_session {
+            match SessionHandle::find_latest_for_cwd(&cwd)? {
+                Some((h, msgs)) => (Some(h), msgs),
+                None => (
+                    Some(SessionHandle::create_new(&cwd, &model_ref.display())?),
+                    Vec::new(),
+                ),
             }
-        };
-
-    let (session_handle, mut messages): (Option<SessionHandle>, Vec<Message>) = if cli.no_session {
-        (None, Vec::new())
-    } else if let Some(ref s) = cli.session {
-        let (h, msgs) = SessionHandle::open_or_create(s, &cwd, &model_ref.display())?;
-        (Some(h), msgs)
-    } else if cli.continue_session {
-        match SessionHandle::find_latest_for_cwd(&cwd)? {
-            Some((h, msgs)) => (Some(h), msgs),
-            None => (
+        } else {
+            (
                 Some(SessionHandle::create_new(&cwd, &model_ref.display())?),
                 Vec::new(),
-            ),
-        }
-    } else {
-        (
-            Some(SessionHandle::create_new(&cwd, &model_ref.display())?),
-            Vec::new(),
-        )
-    };
+            )
+        };
 
-    let opts = AgentOptions {
+    let mut opts = AgentOptions {
         endpoint,
-        model: model_ref.model,
+        model: model_ref.model.clone(),
         cwd,
         custom_system_prompt: system_prompt,
         reasoning,
@@ -234,10 +243,30 @@ async fn run(cli: Cli) -> Result<(), CoreError> {
         bash_timeout_secs,
     };
 
-    let is_repl = cli.prompt.is_none() && (cli.repl || std::io::stdin().is_terminal());
+    let stdin_is_tty = std::io::stdin().is_terminal();
+    let stdout_is_tty = std::io::stdout().is_terminal();
 
-    if is_repl {
-        run_repl(&opts, &session_handle, &mut messages, cli.jsonl).await
+    if cli.prompt.is_none() && !cli.repl && !cli.jsonl && stdin_is_tty && stdout_is_tty {
+        run_interactive_tui(
+            &config,
+            &mut model_ref,
+            &mut opts,
+            &mut session_handle,
+            &mut messages,
+            cli.no_session,
+        )
+        .await
+    } else if cli.prompt.is_none() && (cli.repl || stdin_is_tty) {
+        run_plain_repl(
+            &config,
+            &mut model_ref,
+            &mut opts,
+            &mut session_handle,
+            &mut messages,
+            cli.no_session,
+            cli.jsonl,
+        )
+        .await
     } else {
         let user_prompt = read_user_prompt(cli.prompt)?;
         run_single_turn(
@@ -247,9 +276,175 @@ async fn run(cli: Cli) -> Result<(), CoreError> {
             user_prompt,
             cli.jsonl,
             !cli.no_tools,
+            false,
         )
         .await
+        .map(|_| ())
     }
+}
+
+enum SlashOutcome {
+    NotSlash,
+    Handled,
+    Exit,
+}
+
+async fn handle_slash_command(
+    input: &str,
+    config: &Config,
+    model_ref: &mut ModelRef,
+    opts: &mut AgentOptions,
+    session_handle: &mut Option<SessionHandle>,
+    messages: &mut Vec<Message>,
+    no_session: bool,
+) -> Result<SlashOutcome, CoreError> {
+    if !input.starts_with('/') {
+        return Ok(SlashOutcome::NotSlash);
+    }
+
+    let mut parts = input.split_whitespace();
+    let cmd = parts.next().unwrap_or("");
+    let arg = parts.next();
+
+    match cmd {
+        "/exit" | "/quit" => Ok(SlashOutcome::Exit),
+        "/help" => {
+            eprintln!(
+                "Commands:\n  /model <provider>/<model>          Switch model\n  /reasoning <off|low|medium|high|default>  Set reasoning level\n  /clear                             Clear context & start fresh session\n  /exit                              Exit"
+            );
+            Ok(SlashOutcome::Handled)
+        }
+        "/clear" => {
+            messages.clear();
+            if !no_session {
+                *session_handle = Some(SessionHandle::create_new(&opts.cwd, &model_ref.display())?);
+            }
+            eprintln!("context cleared");
+            Ok(SlashOutcome::Handled)
+        }
+        "/reasoning" => {
+            match arg {
+                None => {
+                    let cur = opts
+                        .reasoning
+                        .map(|r| format!("{r:?}").to_ascii_lowercase())
+                        .unwrap_or_else(|| "default".to_string());
+                    eprintln!("reasoning: {cur}");
+                }
+                Some("default") => {
+                    opts.reasoning = None;
+                    eprintln!("reasoning: default");
+                }
+                Some(level) => {
+                    let parsed = ReasoningLevel::from_str(level)?;
+                    opts.reasoning = Some(parsed);
+                    eprintln!("reasoning: {}", format!("{parsed:?}").to_ascii_lowercase());
+                }
+            }
+            Ok(SlashOutcome::Handled)
+        }
+        "/model" => {
+            match arg {
+                None => {
+                    eprintln!("model: {}", model_ref.display());
+                }
+                Some(spec) => {
+                    let new_ref = ModelRef::parse(spec)?;
+                    let auth = AuthStore::load()?;
+                    let new_ep = resolve_endpoint_for_model(config, &auth, &new_ref).await?;
+                    opts.endpoint = new_ep;
+                    opts.model = new_ref.model.clone();
+                    *model_ref = new_ref;
+                    eprintln!("model: {}", model_ref.display());
+                }
+            }
+            Ok(SlashOutcome::Handled)
+        }
+        other => {
+            eprintln!("error: unknown command '{other}' (try /help)");
+            Ok(SlashOutcome::Handled)
+        }
+    }
+}
+
+async fn run_interactive_tui(
+    config: &Config,
+    model_ref: &mut ModelRef,
+    opts: &mut AgentOptions,
+    session_handle: &mut Option<SessionHandle>,
+    messages: &mut Vec<Message>,
+    no_session: bool,
+) -> Result<(), CoreError> {
+    let mut status = tui::StatusInfo {
+        model_display: model_ref.display(),
+        reasoning: opts.reasoning,
+        no_tools: opts.no_tools,
+        total_tokens: 0,
+        last_elapsed_ms: None,
+    };
+    let mut history: Vec<String> = Vec::new();
+
+    tui::print_welcome_banner(&status);
+
+    loop {
+        status.model_display = model_ref.display();
+        status.reasoning = opts.reasoning;
+
+        let prompt = match tui::read_inline_prompt(&status, &history)? {
+            tui::PromptAction::Exit => break,
+            tui::PromptAction::Submit(p) => p,
+        };
+
+        if history.last().map(String::as_str) != Some(prompt.as_str()) {
+            history.push(prompt.clone());
+        }
+
+        match handle_slash_command(
+            &prompt,
+            config,
+            model_ref,
+            opts,
+            session_handle,
+            messages,
+            no_session,
+        )
+        .await
+        {
+            Ok(SlashOutcome::Exit) => break,
+            Ok(SlashOutcome::Handled) => {
+                if prompt.trim() == "/clear" {
+                    status.total_tokens = 0;
+                    status.last_elapsed_ms = None;
+                }
+                continue;
+            }
+            Ok(SlashOutcome::NotSlash) => {}
+            Err(err) => {
+                eprintln!("error: {err}");
+                continue;
+            }
+        }
+
+        tui::print_user_echo(&prompt);
+        let started = Instant::now();
+
+        match run_single_turn(opts, session_handle, messages, prompt, false, !opts.no_tools, true)
+            .await
+        {
+            Ok(usage) => {
+                status.total_tokens = usage.input_tokens + usage.output_tokens;
+                status.last_elapsed_ms = Some(started.elapsed().as_millis() as u64);
+            }
+            Err(CoreError::Interrupted) => {
+                eprintln!("\n[interrupted]");
+            }
+            Err(err) => {
+                eprintln!("error: {err}");
+            }
+        }
+    }
+
+    Ok(())
 }
 
 async fn run_single_turn(
@@ -259,61 +454,69 @@ async fn run_single_turn(
     user_prompt: String,
     jsonl: bool,
     show_agent_stderr: bool,
-) -> Result<(), CoreError> {
+    tui_styled: bool,
+) -> Result<mh_core::Usage, CoreError> {
     let before_len = messages.len();
-    let (tx, mut rx) = mpsc::unbounded_channel::<Event>();
+    let (tx, rx) = mpsc::unbounded_channel::<Event>();
 
-    let render_task = tokio::spawn(async move {
-        while let Some(ev) = rx.recv().await {
-            if jsonl {
-                let mut stdout = std::io::stdout().lock();
-                if let Ok(line) = serde_json::to_string(&ev) {
-                    let _ = writeln!(stdout, "{line}");
-                    let _ = stdout.flush();
-                }
-                continue;
-            }
-            match ev {
-                Event::TextDelta { text } => {
+    let render_task = if tui_styled {
+        tokio::spawn(tui::render_tui_stream(rx))
+    } else {
+        tokio::spawn(async move {
+            let mut rx = rx;
+            while let Some(ev) = rx.recv().await {
+                if jsonl {
                     let mut stdout = std::io::stdout().lock();
-                    let _ = write!(stdout, "{text}");
-                    let _ = stdout.flush();
-                }
-                Event::ToolCall { name, arguments, .. } if show_agent_stderr => {
-                    let cmd = arguments
-                        .get("command")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("");
-                    eprintln!("[tool:{name}] $ {cmd}");
-                }
-                Event::ToolResult {
-                    exit_code,
-                    duration_ms,
-                    spilled_path,
-                    ..
-                } if show_agent_stderr => {
-                    if let Some(p) = spilled_path {
-                        eprintln!("[exit: {exit_code} | {duration_ms}ms | spilled: {p}]");
-                    } else {
-                        eprintln!("[exit: {exit_code} | {duration_ms}ms]");
+                    if let Ok(line) = serde_json::to_string(&ev) {
+                        let _ = writeln!(stdout, "{line}");
+                        let _ = stdout.flush();
                     }
+                    continue;
                 }
-                Event::Meter {
-                    input_tokens,
-                    output_tokens,
-                    turn,
-                    elapsed_ms,
-                    ..
-                } if show_agent_stderr => {
-                    let s = elapsed_ms as f64 / 1000.0;
-                    eprintln!(
-                        "[tokens: {input_tokens}in/{output_tokens}out | turn: {turn} | elapsed: {s:.1}s]"
-                    );
+                match ev {
+                    Event::TextDelta { text } => {
+                        let mut stdout = std::io::stdout().lock();
+                        let _ = write!(stdout, "{text}");
+                        let _ = stdout.flush();
+                    }
+                    Event::ToolCall {
+                        name, arguments, ..
+                    } if show_agent_stderr => {
+                        let cmd = arguments
+                            .get("command")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("");
+                        eprintln!("[tool:{name}] $ {cmd}");
+                    }
+                    Event::ToolResult {
+                        exit_code,
+                        duration_ms,
+                        spilled_path,
+                        ..
+                    } if show_agent_stderr => {
+                        if let Some(p) = spilled_path {
+                            eprintln!("[exit: {exit_code} | {duration_ms}ms | spilled: {p}]");
+                        } else {
+                            eprintln!("[exit: {exit_code} | {duration_ms}ms]");
+                        }
+                    }
+                    Event::Meter {
+                        input_tokens,
+                        output_tokens,
+                        turn,
+                        elapsed_ms,
+                        ..
+                    } if show_agent_stderr => {
+                        let s = elapsed_ms as f64 / 1000.0;
+                        eprintln!(
+                            "[tokens: {input_tokens}in/{output_tokens}out | turn: {turn} | elapsed: {s:.1}s]"
+                        );
+                    }
+                    _ => {}
                 }
-                _ => {}
             }
-        }
-    });
+        })
+    };
 
     let result = tokio::select! {
         res = run_agent_turn(opts, messages, user_prompt, &tx) => res,
@@ -331,13 +534,16 @@ async fn run_single_turn(
         handle.append_usage(&usage)?;
     }
 
-    Ok(())
+    Ok(usage)
 }
 
-async fn run_repl(
-    opts: &AgentOptions,
-    session_handle: &Option<SessionHandle>,
+async fn run_plain_repl(
+    config: &Config,
+    model_ref: &mut ModelRef,
+    opts: &mut AgentOptions,
+    session_handle: &mut Option<SessionHandle>,
     messages: &mut Vec<Message>,
+    no_session: bool,
     jsonl: bool,
 ) -> Result<(), CoreError> {
     let is_tty = std::io::stdin().is_terminal();
@@ -359,8 +565,25 @@ async fn run_repl(
         if trimmed.is_empty() {
             continue;
         }
-        if trimmed == "/exit" || trimmed == "/quit" {
-            break;
+
+        match handle_slash_command(
+            trimmed,
+            config,
+            model_ref,
+            opts,
+            session_handle,
+            messages,
+            no_session,
+        )
+        .await
+        {
+            Ok(SlashOutcome::Exit) => break,
+            Ok(SlashOutcome::Handled) => continue,
+            Ok(SlashOutcome::NotSlash) => {}
+            Err(err) => {
+                eprintln!("error: {err}");
+                continue;
+            }
         }
 
         match run_single_turn(
@@ -370,10 +593,11 @@ async fn run_repl(
             trimmed.to_string(),
             jsonl,
             !opts.no_tools,
+            false,
         )
         .await
         {
-            Ok(()) => {
+            Ok(_) => {
                 if !jsonl {
                     println!();
                 }

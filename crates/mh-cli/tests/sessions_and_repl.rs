@@ -167,3 +167,53 @@ fn repl_handles_multiple_turns_and_preserves_history() {
     assert_eq!(msgs2[1]["content"], "first-reply");
     assert_eq!(msgs2[2]["content"], "turn two");
 }
+
+#[test]
+fn repl_slash_commands_switch_model_reasoning_and_clear_context() {
+    let server = MockServer::start_queue(vec![
+        MockResponse::sse(&[r#"{"choices":[{"delta":{"content":"r1"},"finish_reason":"stop"}]}"#]),
+        MockResponse::sse(&[r#"{"choices":[{"delta":{"content":"r2"},"finish_reason":"stop"}]}"#]),
+    ]);
+
+    let env = TestEnv::new();
+    let mut child = env
+        .cmd()
+        .env("OPENROUTER_API_KEY", "sk-key")
+        .env("MH_OPENROUTER_BASE_URL", &server.base_url)
+        .args([
+            "--repl",
+            "--no-tools",
+            "--no-session",
+            "--model",
+            "openrouter/model/a",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+
+    {
+        let stdin = child.stdin.as_mut().unwrap();
+        writeln!(stdin, "/help").unwrap();
+        writeln!(stdin, "first").unwrap();
+        writeln!(stdin, "/model openrouter/model/b").unwrap();
+        writeln!(stdin, "/reasoning high").unwrap();
+        writeln!(stdin, "/clear").unwrap();
+        writeln!(stdin, "fresh").unwrap();
+        writeln!(stdin, "/exit").unwrap();
+    }
+
+    let output = child.wait_with_output().unwrap();
+    assert_eq!(output.status.code(), Some(0));
+
+    let reqs = server.recorded();
+    assert_eq!(reqs.len(), 2);
+    assert_eq!(reqs[0].json_body()["model"], "model/a");
+    let body1 = reqs[1].json_body();
+    assert_eq!(body1["model"], "model/b");
+    assert_eq!(body1["reasoning"]["effort"], "high");
+    // /clear reset the message history so only "fresh" is sent
+    assert_eq!(body1["messages"].as_array().unwrap().len(), 1);
+    assert_eq!(body1["messages"][0]["content"], "fresh");
+}

@@ -1,0 +1,495 @@
+use crossterm::cursor::{MoveToColumn, MoveUp};
+use crossterm::event::{self, Event as TermEvent, KeyCode, KeyEvent, KeyModifiers};
+use crossterm::execute;
+use crossterm::style::{Color, Print, ResetColor, SetForegroundColor};
+use crossterm::terminal::{self, Clear, ClearType};
+use mh_core::{CoreError, Event, ReasoningLevel};
+use std::io::{self, Write};
+use tokio::sync::mpsc;
+
+pub struct StatusInfo {
+    pub model_display: String,
+    pub reasoning: Option<ReasoningLevel>,
+    pub no_tools: bool,
+    pub total_tokens: u64,
+    pub last_elapsed_ms: Option<u64>,
+}
+
+pub enum PromptAction {
+    Submit(String),
+    Exit,
+}
+
+struct RawModeGuard;
+
+impl RawModeGuard {
+    fn enter() -> io::Result<Self> {
+        terminal::enable_raw_mode()?;
+        Ok(Self)
+    }
+}
+
+impl Drop for RawModeGuard {
+    fn drop(&mut self) {
+        let _ = terminal::disable_raw_mode();
+    }
+}
+
+pub fn print_welcome_banner(status: &StatusInfo) {
+    let mut out = io::stderr().lock();
+    let mode = if status.no_tools { "no-tools" } else { "bash" };
+    let _ = execute!(
+        out,
+        SetForegroundColor(Color::Cyan),
+        Print("mh"),
+        ResetColor,
+        SetForegroundColor(Color::DarkGrey),
+        Print(format!(
+            " {} · {} · {} · /help for commands, Ctrl+D to exit\n",
+            env!("CARGO_PKG_VERSION"),
+            status.model_display,
+            mode
+        )),
+        ResetColor,
+    );
+}
+
+pub fn print_user_echo(prompt: &str) {
+    let mut out = io::stderr().lock();
+    let _ = execute!(
+        out,
+        SetForegroundColor(Color::DarkGrey),
+        Print("────────────────────────────────────────────────────────\n"),
+        SetForegroundColor(Color::Green),
+        Print("› "),
+        ResetColor,
+        Print(format!("{prompt}\n\n")),
+    );
+}
+
+pub fn read_inline_prompt(
+    status: &StatusInfo,
+    history: &[String],
+) -> Result<PromptAction, CoreError> {
+    let _guard = RawModeGuard::enter()?;
+    let mut buf = String::new();
+    let mut cursor: usize = 0; // byte offset in buf (always on char boundary)
+    let mut hist_idx: Option<usize> = None;
+    let mut saved_draft = String::new();
+    let mut prev_rows: u16 = 0;
+    let mut ctrl_c_armed = false;
+
+    render_composer(&buf, cursor, status, &mut prev_rows)?;
+
+    loop {
+        let ev = event::read().map_err(|e| CoreError::Io(e.to_string()))?;
+        let TermEvent::Key(KeyEvent {
+            code, modifiers, ..
+        }) = ev
+        else {
+            if matches!(ev, TermEvent::Resize(_, _)) {
+                render_composer(&buf, cursor, status, &mut prev_rows)?;
+            }
+            continue;
+        };
+
+        if !(code == KeyCode::Char('c') && modifiers.contains(KeyModifiers::CONTROL)) {
+            ctrl_c_armed = false;
+        }
+
+        match (code, modifiers) {
+            (KeyCode::Char('d'), m) if m.contains(KeyModifiers::CONTROL) => {
+                if buf.is_empty() {
+                    clear_composer(&mut prev_rows)?;
+                    return Ok(PromptAction::Exit);
+                }
+            }
+            (KeyCode::Char('c'), m) if m.contains(KeyModifiers::CONTROL) => {
+                if !buf.is_empty() {
+                    buf.clear();
+                    cursor = 0;
+                    hist_idx = None;
+                } else if ctrl_c_armed {
+                    clear_composer(&mut prev_rows)?;
+                    return Ok(PromptAction::Exit);
+                } else {
+                    ctrl_c_armed = true;
+                }
+            }
+            (KeyCode::Enter, m)
+                if m.contains(KeyModifiers::ALT) || m.contains(KeyModifiers::SHIFT) =>
+            {
+                buf.insert(cursor, '\n');
+                cursor += 1;
+            }
+            (KeyCode::Char('j'), m) if m.contains(KeyModifiers::CONTROL) => {
+                buf.insert(cursor, '\n');
+                cursor += 1;
+            }
+            (KeyCode::Enter, _) => {
+                let trimmed = buf.trim().to_string();
+                if trimmed.is_empty() {
+                    continue;
+                }
+                clear_composer(&mut prev_rows)?;
+                return Ok(PromptAction::Submit(trimmed));
+            }
+            (KeyCode::Backspace, _) => {
+                if cursor > 0 {
+                    let prev = prev_char_boundary(&buf, cursor);
+                    buf.drain(prev..cursor);
+                    cursor = prev;
+                }
+            }
+            (KeyCode::Delete, _) => {
+                if cursor < buf.len() {
+                    let next = next_char_boundary(&buf, cursor);
+                    buf.drain(cursor..next);
+                }
+            }
+            (KeyCode::Left, _) => {
+                if cursor > 0 {
+                    cursor = prev_char_boundary(&buf, cursor);
+                }
+            }
+            (KeyCode::Right, _) => {
+                if cursor < buf.len() {
+                    cursor = next_char_boundary(&buf, cursor);
+                }
+            }
+            (KeyCode::Home, _) => cursor = 0,
+            (KeyCode::End, _) => cursor = buf.len(),
+            (KeyCode::Char('a'), m) if m.contains(KeyModifiers::CONTROL) => cursor = 0,
+            (KeyCode::Char('e'), m) if m.contains(KeyModifiers::CONTROL) => cursor = buf.len(),
+            (KeyCode::Char('u'), m) if m.contains(KeyModifiers::CONTROL) => {
+                buf.drain(..cursor);
+                cursor = 0;
+            }
+            (KeyCode::Char('w'), m) if m.contains(KeyModifiers::CONTROL) => {
+                let start = prev_word_start(&buf, cursor);
+                buf.drain(start..cursor);
+                cursor = start;
+            }
+            (KeyCode::Up, _) => {
+                if !history.is_empty() && !buf.contains('\n') {
+                    let next_idx = match hist_idx {
+                        None => {
+                            saved_draft = buf.clone();
+                            history.len() - 1
+                        }
+                        Some(0) => 0,
+                        Some(i) => i - 1,
+                    };
+                    hist_idx = Some(next_idx);
+                    buf = history[next_idx].clone();
+                    cursor = buf.len();
+                }
+            }
+            (KeyCode::Down, _) => {
+                if let Some(i) = hist_idx {
+                    if i + 1 < history.len() {
+                        hist_idx = Some(i + 1);
+                        buf = history[i + 1].clone();
+                    } else {
+                        hist_idx = None;
+                        buf = saved_draft.clone();
+                    }
+                    cursor = buf.len();
+                }
+            }
+            (KeyCode::Char(c), m) if !m.contains(KeyModifiers::CONTROL) => {
+                buf.insert(cursor, c);
+                cursor += c.len_utf8();
+            }
+            _ => {}
+        }
+
+        render_composer(&buf, cursor, status, &mut prev_rows)?;
+    }
+}
+
+fn clear_composer(prev_rows: &mut u16) -> io::Result<()> {
+    let mut out = io::stderr().lock();
+    if *prev_rows > 0 {
+        execute!(
+            out,
+            MoveUp(*prev_rows),
+            MoveToColumn(0),
+            Clear(ClearType::FromCursorDown)
+        )?;
+        *prev_rows = 0;
+    } else {
+        execute!(out, MoveToColumn(0), Clear(ClearType::FromCursorDown))?;
+    }
+    out.flush()
+}
+
+fn render_composer(
+    buf: &str,
+    cursor: usize,
+    status: &StatusInfo,
+    prev_rows: &mut u16,
+) -> io::Result<()> {
+    let (cols, _) = terminal::size().unwrap_or((80, 24));
+    let width = cols.max(20) as usize;
+
+    let mut out = io::stderr().lock();
+    if *prev_rows > 0 {
+        execute!(
+            out,
+            MoveUp(*prev_rows),
+            MoveToColumn(0),
+            Clear(ClearType::FromCursorDown)
+        )?;
+    } else {
+        execute!(out, MoveToColumn(0), Clear(ClearType::FromCursorDown))?;
+    }
+
+    let rule: String = "─".repeat(width.min(72));
+    execute!(
+        out,
+        SetForegroundColor(Color::DarkGrey),
+        Print(format!("{rule}\r\n")),
+        ResetColor,
+    )?;
+
+    let lines: Vec<&str> = buf.split('\n').collect();
+    let mut input_rows: u16 = 0;
+    for (idx, line) in lines.iter().enumerate() {
+        if idx == 0 {
+            execute!(
+                out,
+                SetForegroundColor(Color::Green),
+                Print("› "),
+                ResetColor,
+                Print(format!("{line}\r\n")),
+            )?;
+        } else {
+            execute!(
+                out,
+                SetForegroundColor(Color::DarkGrey),
+                Print("· "),
+                ResetColor,
+                Print(format!("{line}\r\n")),
+            )?;
+        }
+        let line_cols = 2 + line.chars().count();
+        input_rows += ((line_cols.max(1) - 1) / width) as u16 + 1;
+    }
+
+    let reasoning_str = match status.reasoning {
+        Some(r) => format!("{r:?}").to_ascii_lowercase(),
+        None => "default".to_string(),
+    };
+    let elapsed_str = match status.last_elapsed_ms {
+        Some(ms) => format!(" · {:.1}s", ms as f64 / 1000.0),
+        None => String::new(),
+    };
+    let tok_str = if status.total_tokens > 0 {
+        format!(" · {} tok", status.total_tokens)
+    } else {
+        String::new()
+    };
+    let footer = format!(
+        "  {} · reasoning: {}{}{} · /help",
+        status.model_display, reasoning_str, tok_str, elapsed_str
+    );
+    execute!(
+        out,
+        SetForegroundColor(Color::DarkGrey),
+        Print(footer),
+        ResetColor,
+    )?;
+
+    // Total lines printed below start: 1 (rule) + input_rows (each ended with \r\n)
+    // Cursor is currently on the footer line (which has no trailing \r\n).
+    let total_rows_below_start = 1 + input_rows;
+
+    // Position visual cursor on the right line/column inside the input area
+    let before_cursor = &buf[..cursor];
+    let cur_line_idx = before_cursor.matches('\n').count();
+    let cur_col_chars = before_cursor
+        .rsplit_once('\n')
+        .map(|(_, tail)| tail.chars().count())
+        .unwrap_or_else(|| before_cursor.chars().count());
+
+    // Calculate how many screen rows above the footer the cursor belongs
+    let mut rows_after_cursor_line: u16 = 0;
+    for line in lines.iter().skip(cur_line_idx + 1) {
+        let line_cols = 2 + line.chars().count();
+        rows_after_cursor_line += ((line_cols.max(1) - 1) / width) as u16 + 1;
+    }
+    let cur_line_total_cols = 2 + lines[cur_line_idx].chars().count();
+    let cur_line_rows = ((cur_line_total_cols.max(1) - 1) / width) as u16 + 1;
+    let cur_row_in_line = ((2 + cur_col_chars) / width) as u16;
+    let cur_col_in_row = ((2 + cur_col_chars) % width) as u16;
+
+    let rows_up_from_footer =
+        1 + rows_after_cursor_line + cur_line_rows.saturating_sub(1 + cur_row_in_line);
+    if rows_up_from_footer > 0 {
+        execute!(out, MoveUp(rows_up_from_footer), MoveToColumn(cur_col_in_row))?;
+    }
+
+    // Track how many rows above the cursor the start of composer is
+    *prev_rows = total_rows_below_start.saturating_sub(rows_up_from_footer);
+    out.flush()
+}
+
+pub async fn render_tui_stream(mut rx: mpsc::UnboundedReceiver<Event>) {
+    let mut in_reasoning = false;
+    let mut wrote_text = false;
+
+    while let Some(ev) = rx.recv().await {
+        match ev {
+            Event::ReasoningDelta { text } => {
+                let mut err = io::stderr().lock();
+                if !in_reasoning {
+                    let _ = execute!(
+                        err,
+                        SetForegroundColor(Color::DarkGrey),
+                        Print("thinking › "),
+                    );
+                    in_reasoning = true;
+                }
+                let _ = write!(err, "{text}");
+                let _ = err.flush();
+            }
+            Event::TextDelta { text } => {
+                if in_reasoning {
+                    let mut err = io::stderr().lock();
+                    let _ = execute!(err, ResetColor, Print("\n\n"));
+                    in_reasoning = false;
+                }
+                let mut out = io::stdout().lock();
+                let _ = write!(out, "{text}");
+                let _ = out.flush();
+                wrote_text = true;
+            }
+            Event::ToolCall {
+                name, arguments, ..
+            } => {
+                if in_reasoning {
+                    let mut err = io::stderr().lock();
+                    let _ = execute!(err, ResetColor, Print("\n"));
+                    in_reasoning = false;
+                }
+                if wrote_text {
+                    println!();
+                    wrote_text = false;
+                }
+                let cmd = arguments
+                    .get("command")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                let mut err = io::stderr().lock();
+                let _ = execute!(
+                    err,
+                    SetForegroundColor(Color::Yellow),
+                    Print(format!("⚡ {name} ")),
+                    ResetColor,
+                    Print(format!("$ {cmd}\n")),
+                );
+            }
+            Event::ToolResult {
+                exit_code,
+                duration_ms,
+                spilled_path,
+                ..
+            } => {
+                let mut err = io::stderr().lock();
+                let (icon, color) = if exit_code == 0 {
+                    ("✓", Color::Green)
+                } else {
+                    ("✗", Color::Red)
+                };
+                let extra = spilled_path
+                    .as_deref()
+                    .map(|p| format!(" · spilled: {p}"))
+                    .unwrap_or_default();
+                let _ = execute!(
+                    err,
+                    SetForegroundColor(color),
+                    Print(format!("  {icon} exit {exit_code}")),
+                    SetForegroundColor(Color::DarkGrey),
+                    Print(format!(" · {duration_ms}ms{extra}\n")),
+                    ResetColor,
+                );
+            }
+            Event::Meter {
+                input_tokens,
+                output_tokens,
+                turn,
+                elapsed_ms,
+                ..
+            } => {
+                if in_reasoning {
+                    let mut err = io::stderr().lock();
+                    let _ = execute!(err, ResetColor, Print("\n"));
+                    in_reasoning = false;
+                }
+                if wrote_text {
+                    println!();
+                    wrote_text = false;
+                }
+                let s = elapsed_ms as f64 / 1000.0;
+                let mut err = io::stderr().lock();
+                let _ = execute!(
+                    err,
+                    SetForegroundColor(Color::DarkGrey),
+                    Print(format!(
+                        "  [{input_tokens}in/{output_tokens}out · turn {turn} · {s:.1}s]\n"
+                    )),
+                    ResetColor,
+                );
+            }
+            Event::Done { .. } => {
+                if in_reasoning {
+                    let mut err = io::stderr().lock();
+                    let _ = execute!(err, ResetColor, Print("\n"));
+                    in_reasoning = false;
+                }
+                if wrote_text {
+                    println!();
+                    wrote_text = false;
+                }
+            }
+            Event::Error { message, .. } => {
+                let mut err = io::stderr().lock();
+                let _ = execute!(
+                    err,
+                    SetForegroundColor(Color::Red),
+                    Print(format!("error: {message}\n")),
+                    ResetColor,
+                );
+            }
+        }
+    }
+}
+
+fn prev_char_boundary(s: &str, idx: usize) -> usize {
+    let mut i = idx.saturating_sub(1);
+    while i > 0 && !s.is_char_boundary(i) {
+        i -= 1;
+    }
+    i
+}
+
+fn next_char_boundary(s: &str, idx: usize) -> usize {
+    let mut i = (idx + 1).min(s.len());
+    while i < s.len() && !s.is_char_boundary(i) {
+        i += 1;
+    }
+    i
+}
+
+fn prev_word_start(s: &str, cursor: usize) -> usize {
+    let bytes = &s[..cursor];
+    let trimmed = bytes.trim_end();
+    if trimmed.is_empty() {
+        return 0;
+    }
+    trimmed
+        .rfind(char::is_whitespace)
+        .map(|i| next_char_boundary(trimmed, i))
+        .unwrap_or(0)
+}
