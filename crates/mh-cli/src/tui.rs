@@ -338,6 +338,7 @@ fn render_composer(
 pub async fn render_tui_stream(mut rx: mpsc::UnboundedReceiver<Event>) {
     let mut in_reasoning = false;
     let mut md = MarkdownStreamer::default();
+    let mut last_meter: Option<(u64, u64, u32, u64)> = None;
 
     while let Some(ev) = rx.recv().await {
         match ev {
@@ -374,15 +375,9 @@ pub async fn render_tui_stream(mut rx: mpsc::UnboundedReceiver<Event>) {
                 let cmd = arguments
                     .get("command")
                     .and_then(|v| v.as_str())
-                    .unwrap_or("");
-                let mut err = io::stderr().lock();
-                let _ = execute!(
-                    err,
-                    SetForegroundColor(Color::Yellow),
-                    Print(format!("⚡ {name} ")),
-                    ResetColor,
-                    Print(format!("$ {cmd}\n")),
-                );
+                    .unwrap_or("")
+                    .trim_end();
+                render_tool_call(&name, cmd);
             }
             Event::ToolResult {
                 exit_code,
@@ -416,22 +411,7 @@ pub async fn render_tui_stream(mut rx: mpsc::UnboundedReceiver<Event>) {
                 elapsed_ms,
                 ..
             } => {
-                if in_reasoning {
-                    let mut err = io::stderr().lock();
-                    let _ = execute!(err, ResetColor, Print("\n"));
-                    in_reasoning = false;
-                }
-                md.flush_trailing();
-                let s = elapsed_ms as f64 / 1000.0;
-                let mut err = io::stderr().lock();
-                let _ = execute!(
-                    err,
-                    SetForegroundColor(Color::DarkGrey),
-                    Print(format!(
-                        "  [{input_tokens}in/{output_tokens}out · turn {turn} · {s:.1}s]\n"
-                    )),
-                    ResetColor,
-                );
+                last_meter = Some((input_tokens, output_tokens, turn, elapsed_ms));
             }
             Event::Done { .. } => {
                 if in_reasoning {
@@ -440,6 +420,18 @@ pub async fn render_tui_stream(mut rx: mpsc::UnboundedReceiver<Event>) {
                     in_reasoning = false;
                 }
                 md.flush_trailing();
+                if let Some((input_tokens, output_tokens, turn, elapsed_ms)) = last_meter.take() {
+                    let s = elapsed_ms as f64 / 1000.0;
+                    let mut err = io::stderr().lock();
+                    let _ = execute!(
+                        err,
+                        SetForegroundColor(Color::DarkGrey),
+                        Print(format!(
+                            "  [{input_tokens}in/{output_tokens}out · turn {turn} · {s:.1}s]\n"
+                        )),
+                        ResetColor,
+                    );
+                }
             }
             Event::Error { message, .. } => {
                 md.flush_trailing();
@@ -454,6 +446,45 @@ pub async fn render_tui_stream(mut rx: mpsc::UnboundedReceiver<Event>) {
         }
     }
     md.flush_trailing();
+}
+
+const MAX_TOOL_PREVIEW_LINES: usize = 3;
+
+fn render_tool_call(name: &str, cmd: &str) {
+    let mut err = io::stderr().lock();
+    let lines: Vec<&str> = cmd.lines().collect();
+    let first = lines.first().copied().unwrap_or("");
+    let _ = execute!(
+        err,
+        SetForegroundColor(Color::Yellow),
+        Print(format!("⚡ {name} ")),
+        SetForegroundColor(Color::DarkGrey),
+        Print("$ "),
+        ResetColor,
+        Print(format!("{first}\n")),
+    );
+
+    if lines.len() > 1 {
+        let body = &lines[1..];
+        let shown = body.len().min(MAX_TOOL_PREVIEW_LINES);
+        for line in &body[..shown] {
+            let _ = execute!(
+                err,
+                SetForegroundColor(Color::DarkGrey),
+                Print(format!("  │ {line}\n")),
+                ResetColor,
+            );
+        }
+        if body.len() > MAX_TOOL_PREVIEW_LINES {
+            let remaining = body.len() - MAX_TOOL_PREVIEW_LINES;
+            let _ = execute!(
+                err,
+                SetForegroundColor(Color::DarkGrey),
+                Print(format!("  └ … (+{remaining} more lines)\n")),
+                ResetColor,
+            );
+        }
+    }
 }
 
 #[derive(Default)]
