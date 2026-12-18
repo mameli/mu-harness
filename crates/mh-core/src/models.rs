@@ -75,7 +75,7 @@ pub async fn list_models(
     }
 
     if include("copilot") && auth.providers.contains_key("copilot") {
-        let fetched = match resolve_copilot_endpoint().await {
+        let fetched = match resolve_copilot_endpoint(None).await {
             Ok(ep) => fetch_copilot_models(&client, &ep).await.ok(),
             Err(_) => None,
         };

@@ -43,18 +43,93 @@ struct CopilotEndpoints {
     api: Option<String>,
 }
 
-fn github_base_url() -> String {
-    std::env::var("MH_COPILOT_GITHUB_URL")
-        .unwrap_or_else(|_| "https://github.com".to_string())
-        .trim_end_matches('/')
-        .to_string()
+pub fn normalize_enterprise_domain(input: &str) -> Result<Option<String>, CoreError> {
+    let trimmed = input.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    let without_scheme = trimmed
+        .strip_prefix("https://")
+        .or_else(|| trimmed.strip_prefix("http://"))
+        .unwrap_or(trimmed);
+    let host = without_scheme
+        .split('/')
+        .next()
+        .unwrap_or("")
+        .split(':')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    if host.is_empty() || !host.contains('.') {
+        return Err(CoreError::Usage(format!(
+            "invalid GitHub Enterprise domain '{trimmed}'"
+        )));
+    }
+    if host == "github.com" {
+        return Ok(None);
+    }
+    Ok(Some(host))
 }
 
-fn github_api_base_url() -> String {
-    std::env::var("MH_COPILOT_GITHUB_API_URL")
-        .unwrap_or_else(|_| "https://api.github.com".to_string())
-        .trim_end_matches('/')
-        .to_string()
+fn github_base_url(enterprise_domain: Option<&str>) -> String {
+    if let Ok(override_url) = std::env::var("MH_COPILOT_GITHUB_URL")
+        && !override_url.trim().is_empty()
+    {
+        return override_url.trim_end_matches('/').to_string();
+    }
+    match enterprise_domain {
+        Some(domain) => format!("https://{domain}"),
+        None => "https://github.com".to_string(),
+    }
+}
+
+fn github_api_base_url(enterprise_domain: Option<&str>) -> String {
+    if let Ok(override_url) = std::env::var("MH_COPILOT_GITHUB_API_URL")
+        && !override_url.trim().is_empty()
+    {
+        return override_url.trim_end_matches('/').to_string();
+    }
+    match enterprise_domain {
+        Some(domain) => format!("https://api.{domain}"),
+        None => "https://api.github.com".to_string(),
+    }
+}
+
+/// Extract `proxy-ep=...` from a Copilot session token and convert `proxy.*` -> `https://api.*`.
+pub fn extract_base_url_from_token(token: &str) -> Option<String> {
+    for part in token.split(';') {
+        if let Some(proxy_host) = part.trim().strip_prefix("proxy-ep=") {
+            let proxy_host = proxy_host.trim();
+            if !proxy_host.is_empty() {
+                let api_host = proxy_host
+                    .strip_prefix("proxy.")
+                    .map(|rest| format!("api.{rest}"))
+                    .unwrap_or_else(|| proxy_host.to_string());
+                return Some(format!("https://{api_host}"));
+            }
+        }
+    }
+    None
+}
+
+fn derive_copilot_base_url(
+    token: &str,
+    endpoint_api: Option<String>,
+    enterprise_domain: Option<&str>,
+) -> String {
+    if let Some(from_tok) = extract_base_url_from_token(token) {
+        return from_tok;
+    }
+    if let Some(api) = endpoint_api
+        && !api.trim().is_empty()
+    {
+        return api;
+    }
+    if let Some(domain) = enterprise_domain {
+        return format!("https://copilot-api.{domain}");
+    }
+    DEFAULT_COPILOT_API_BASE.to_string()
 }
 
 pub fn copilot_extra_headers() -> Vec<(String, String)> {
@@ -63,35 +138,41 @@ pub fn copilot_extra_headers() -> Vec<(String, String)> {
             "Copilot-Integration-Id".to_string(),
             "vscode-chat".to_string(),
         ),
-        ("Editor-Version".to_string(), "vscode/1.96.0".to_string()),
+        ("Editor-Version".to_string(), "vscode/1.107.0".to_string()),
         (
             "Editor-Plugin-Version".to_string(),
-            "copilot-chat/0.24.0".to_string(),
+            "copilot-chat/0.35.0".to_string(),
         ),
         (
             "User-Agent".to_string(),
-            "GitHubCopilotChat/0.24.0".to_string(),
+            "GitHubCopilotChat/0.35.0".to_string(),
         ),
     ]
 }
 
-pub async fn login_copilot<F>(mut on_device_code: F) -> Result<(), CoreError>
+pub async fn login_copilot<F>(
+    enterprise_domain: Option<&str>,
+    mut on_device_code: F,
+) -> Result<(), CoreError>
 where
     F: FnMut(&str, &str),
 {
+    let normalized_domain = match enterprise_domain {
+        Some(raw) => normalize_enterprise_domain(raw)?,
+        None => None,
+    };
+
     let client = reqwest::Client::builder()
         .build()
         .map_err(|e| CoreError::Network(format!("failed to initialize HTTP client: {e}")))?;
 
-    let device_url = format!("{}/login/device/code", github_base_url());
+    let gh_base = github_base_url(normalized_domain.as_deref());
+    let device_url = format!("{gh_base}/login/device/code");
     let resp = client
         .post(&device_url)
         .header("Accept", "application/json")
-        .header("User-Agent", "GitHubCopilotChat/0.24.0")
-        .json(&json!({
-            "client_id": COPILOT_CLIENT_ID,
-            "scope": "read:user",
-        }))
+        .header("User-Agent", "GitHubCopilotChat/0.35.0")
+        .form(&[("client_id", COPILOT_CLIENT_ID), ("scope", "read:user")])
         .send()
         .await
         .map_err(|e| CoreError::Network(format!("copilot device code request failed: {e}")))?;
@@ -110,7 +191,7 @@ where
 
     on_device_code(&device.verification_uri, &device.user_code);
 
-    let token_url = format!("{}/login/oauth/access_token", github_base_url());
+    let token_url = format!("{gh_base}/login/oauth/access_token");
     let deadline = now_unix_secs() + device.expires_in;
     let poll_override_ms = std::env::var("MH_OAUTH_POLL_MS")
         .ok()
@@ -129,7 +210,7 @@ where
         let poll_resp = client
             .post(&token_url)
             .header("Accept", "application/json")
-            .header("User-Agent", "GitHubCopilotChat/0.24.0")
+            .header("User-Agent", "GitHubCopilotChat/0.35.0")
             .json(&json!({
                 "client_id": COPILOT_CLIENT_ID,
                 "device_code": device.device_code,
@@ -168,7 +249,13 @@ where
         }
     };
 
-    let exchanged = exchange_copilot_token(&client, &github_token).await?;
+    let exchanged =
+        exchange_copilot_token(&client, &github_token, normalized_domain.as_deref()).await?;
+    let api_base = derive_copilot_base_url(
+        &exchanged.token,
+        exchanged.endpoints.and_then(|e| e.api),
+        normalized_domain.as_deref(),
+    );
 
     AuthStore::update(|store| {
         store.providers.insert(
@@ -177,10 +264,8 @@ where
                 github_token,
                 copilot_token: Some(exchanged.token),
                 copilot_expires_at: exchanged.expires_at,
-                api_base_url: exchanged
-                    .endpoints
-                    .and_then(|e| e.api)
-                    .or_else(|| Some(DEFAULT_COPILOT_API_BASE.to_string())),
+                api_base_url: Some(api_base),
+                enterprise_domain: normalized_domain,
             },
         );
         Ok(())
@@ -192,15 +277,20 @@ where
 async fn exchange_copilot_token(
     client: &reqwest::Client,
     github_token: &str,
+    enterprise_domain: Option<&str>,
 ) -> Result<CopilotTokenResponse, CoreError> {
-    let url = format!("{}/copilot_internal/v2/token", github_api_base_url());
+    let url = format!(
+        "{}/copilot_internal/v2/token",
+        github_api_base_url(enterprise_domain)
+    );
     let resp = client
         .get(&url)
-        .header("Authorization", format!("token {github_token}"))
+        .header("Authorization", format!("Bearer {github_token}"))
         .header("Accept", "application/json")
-        .header("Editor-Version", "vscode/1.96.0")
-        .header("Editor-Plugin-Version", "copilot-chat/0.24.0")
-        .header("User-Agent", "GitHubCopilotChat/0.24.0")
+        .header("Editor-Version", "vscode/1.107.0")
+        .header("Editor-Plugin-Version", "copilot-chat/0.35.0")
+        .header("User-Agent", "GitHubCopilotChat/0.35.0")
+        .header("Copilot-Integration-Id", "vscode-chat")
         .send()
         .await
         .map_err(|e| CoreError::Network(format!("copilot token exchange failed: {e}")))?;
@@ -217,7 +307,7 @@ async fn exchange_copilot_token(
         .map_err(|e| CoreError::Auth(format!("invalid copilot token response: {e}")))
 }
 
-pub async fn resolve_copilot_endpoint() -> Result<EndpointConfig, CoreError> {
+pub async fn resolve_copilot_endpoint(model: Option<&str>) -> Result<EndpointConfig, CoreError> {
     let store = AuthStore::load()?;
     let now = now_unix_secs();
 
@@ -225,6 +315,7 @@ pub async fn resolve_copilot_endpoint() -> Result<EndpointConfig, CoreError> {
         copilot_token: Some(tok),
         copilot_expires_at,
         api_base_url,
+        enterprise_domain,
         ..
     }) = store.providers.get("copilot")
         && now + REFRESH_SAFETY_MARGIN_SECS < *copilot_expires_at
@@ -232,6 +323,8 @@ pub async fn resolve_copilot_endpoint() -> Result<EndpointConfig, CoreError> {
         return Ok(build_copilot_endpoint(
             tok.clone(),
             api_base_url.clone(),
+            enterprise_domain.as_deref(),
+            model,
         ));
     }
 
@@ -240,19 +333,26 @@ pub async fn resolve_copilot_endpoint() -> Result<EndpointConfig, CoreError> {
     let mut store = AuthStore::load()?;
     let now = now_unix_secs();
 
-    let github_token = match store.providers.get("copilot") {
+    let (github_token, enterprise_domain) = match store.providers.get("copilot") {
         Some(AuthEntry::OauthCopilot {
-            github_token,
             copilot_token: Some(tok),
             copilot_expires_at,
             api_base_url,
+            enterprise_domain,
+            ..
         }) if now + REFRESH_SAFETY_MARGIN_SECS < *copilot_expires_at => {
             return Ok(build_copilot_endpoint(
                 tok.clone(),
                 api_base_url.clone(),
+                enterprise_domain.as_deref(),
+                model,
             ));
         }
-        Some(AuthEntry::OauthCopilot { github_token, .. }) => github_token.clone(),
+        Some(AuthEntry::OauthCopilot {
+            github_token,
+            enterprise_domain,
+            ..
+        }) => (github_token.clone(), enterprise_domain.clone()),
         _ => {
             return Err(CoreError::Auth(
                 "not signed in to copilot (run `mh auth login copilot`)".to_string(),
@@ -263,11 +363,13 @@ pub async fn resolve_copilot_endpoint() -> Result<EndpointConfig, CoreError> {
     let client = reqwest::Client::builder()
         .build()
         .map_err(|e| CoreError::Network(format!("failed to initialize HTTP client: {e}")))?;
-    let exchanged = exchange_copilot_token(&client, &github_token).await?;
-    let api_base = exchanged
-        .endpoints
-        .and_then(|e| e.api)
-        .or_else(|| Some(DEFAULT_COPILOT_API_BASE.to_string()));
+    let exchanged =
+        exchange_copilot_token(&client, &github_token, enterprise_domain.as_deref()).await?;
+    let api_base = derive_copilot_base_url(
+        &exchanged.token,
+        exchanged.endpoints.and_then(|e| e.api),
+        enterprise_domain.as_deref(),
+    );
 
     store.providers.insert(
         "copilot".to_string(),
@@ -275,25 +377,45 @@ pub async fn resolve_copilot_endpoint() -> Result<EndpointConfig, CoreError> {
             github_token,
             copilot_token: Some(exchanged.token.clone()),
             copilot_expires_at: exchanged.expires_at,
-            api_base_url: api_base.clone(),
+            api_base_url: Some(api_base.clone()),
+            enterprise_domain: enterprise_domain.clone(),
         },
     );
     store.save_locked(&guard)?;
 
-    Ok(build_copilot_endpoint(exchanged.token, api_base))
+    Ok(build_copilot_endpoint(
+        exchanged.token,
+        Some(api_base),
+        enterprise_domain.as_deref(),
+        model,
+    ))
 }
 
-fn build_copilot_endpoint(token: String, stored_base: Option<String>) -> EndpointConfig {
+fn copilot_wire_for_model(model: Option<&str>) -> WireKind {
+    match model {
+        Some(m) if m.starts_with("gpt-5") || m.starts_with("gpt-6") => WireKind::OpenaiResponses,
+        _ => WireKind::OpenaiChatCompletions,
+    }
+}
+
+fn build_copilot_endpoint(
+    token: String,
+    stored_base: Option<String>,
+    enterprise_domain: Option<&str>,
+    model: Option<&str>,
+) -> EndpointConfig {
     let base_url = std::env::var("MH_COPILOT_BASE_URL")
         .ok()
         .filter(|s| !s.trim().is_empty())
+        .or_else(|| extract_base_url_from_token(&token))
         .or(stored_base)
+        .or_else(|| enterprise_domain.map(|d| format!("https://copilot-api.{d}")))
         .unwrap_or_else(|| DEFAULT_COPILOT_API_BASE.to_string());
 
     EndpointConfig {
         provider_name: "copilot".to_string(),
         base_url,
-        wire: WireKind::OpenaiChatCompletions,
+        wire: copilot_wire_for_model(model),
         bearer_token: Some(token),
         extra_headers: copilot_extra_headers(),
         is_openrouter: false,

@@ -93,6 +93,9 @@ enum AuthCommands {
         /// Use device/headless login flow (for OAuth providers)
         #[arg(long = "device")]
         device: bool,
+        /// GitHub Enterprise URL/domain for Copilot Enterprise (e.g. company.ghe.com)
+        #[arg(long = "enterprise")]
+        enterprise: Option<String>,
         /// Provide API key directly (for API-key providers)
         #[arg(long = "api-key")]
         api_key: Option<String>,
@@ -193,7 +196,7 @@ async fn run(cli: Cli) -> Result<(), CoreError> {
             match model_ref.provider.as_str() {
                 "openrouter" => resolve_builtin_openrouter_endpoint(stored_key)?,
                 "codex" => resolve_codex_endpoint().await?,
-                "copilot" => resolve_copilot_endpoint().await?,
+                "copilot" => resolve_copilot_endpoint(Some(&model_ref.model)).await?,
                 other => {
                     return Err(CoreError::Usage(format!("unknown provider '{other}'")));
                 }
@@ -393,10 +396,27 @@ async fn run_subcommand(cmd: Commands, no_config: bool) -> Result<(), CoreError>
             AuthCommands::Login {
                 provider,
                 device,
+                enterprise,
                 api_key,
             } => {
                 if provider == "copilot" {
-                    login_copilot(|uri, code| {
+                    let enterprise_domain = match enterprise {
+                        Some(d) => Some(d),
+                        None if std::io::stdin().is_terminal() => {
+                            eprint!("GitHub Enterprise URL/domain (blank for github.com): ");
+                            let _ = std::io::stderr().flush();
+                            let mut line = String::new();
+                            std::io::stdin().read_line(&mut line)?;
+                            let trimmed = line.trim().to_string();
+                            if trimmed.is_empty() {
+                                None
+                            } else {
+                                Some(trimmed)
+                            }
+                        }
+                        None => None,
+                    };
+                    login_copilot(enterprise_domain.as_deref(), |uri, code| {
                         eprintln!("Open {uri} and enter code: {code}");
                     })
                     .await?;

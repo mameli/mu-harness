@@ -30,6 +30,8 @@ pub enum AuthEntry {
         copilot_expires_at: u64,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         api_base_url: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        enterprise_domain: Option<String>,
     },
 }
 
