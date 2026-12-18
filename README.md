@@ -1,3 +1,7 @@
+<p align="left">
+  <img src="docs/assets/logo.svg" alt="mu" width="72" height="72" />
+</p>
+
 # mu-harness (`mu`)
 
 A fast, minimal personal agent harness in Rust.
