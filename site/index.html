@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
   <title>mu, a fast terminal agent in Rust</title>
-  <meta name="description" content="A 6 MB native Rust terminal agent with 4 to 7 ms cold start, one stateless bash tool, isolated OAuth credentials, and hermetic CLI flags.">
+  <meta name="description" content="A 3.4 MB native Rust terminal agent with 5 ms cold start, one stateless bash tool, isolated OAuth credentials, and hermetic CLI flags.">
   <link rel="icon" href="logo.svg" type="image/svg+xml">
   <link rel="preload" href="fonts/EBGaramond-Regular.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="style.css">
@@ -20,7 +20,7 @@
           <path fill="currentColor" d="M165.29 165.29 H282.65 V400 H517.36 V165.29 H634.72 V517.36 H282.65 V634.72 H165.29 Z"/>
         </svg>
         <span>mu</span>
-        <span class="brand-version">v0.1.1</span>
+        <span class="brand-version">v0.1.2</span>
       </a>
 
       <nav class="site-nav" aria-label="Primary">
@@ -38,7 +38,7 @@
       <div class="hero-copy">
         <h1>A fast terminal agent in Rust.</h1>
         <p class="hero-lead">
-          <code>mu</code> is a single 6 MB Rust binary that starts in 4 to 7 ms.
+          <code>mu</code> is a single 3.4 MB Rust binary that starts in about 5 ms.
           It runs with one stateless <code>bash</code> tool and hermetic CLI flags, so you can use it in an interactive terminal or inside a shell pipe.
         </p>
         <div class="hero-actions">
@@ -83,7 +83,7 @@
       <div class="spec-grid">
         <div class="spec-item">
           <h3>Native Rust binary</h3>
-          <p>Compiles to one 6 MB executable with no Node or Python runtime. Starts in 4 to 7 ms on Apple Silicon and headless Linux.</p>
+          <p>Compiles to one 3.4 MB executable with no Node or Python runtime. Starts in about 5 ms on Apple Silicon and headless Linux.</p>
         </div>
         <div class="spec-item">
           <h3>One stateless bash tool</h3>
@@ -127,27 +127,37 @@
           <tbody>
             <tr>
               <th scope="row">Cold start (<code>--version</code>)</th>
-              <td data-label="pi 1.10.0">184 ms</td>
-              <td data-label="mu"><strong>7 ms</strong> (26x faster)</td>
+              <td data-label="pi 1.10.0">159 ms</td>
+              <td data-label="mu"><strong>5.4 ms</strong> (29x faster)</td>
+            </tr>
+            <tr>
+              <th scope="row">Peak RAM (<code>--version</code>)</th>
+              <td data-label="pi 1.10.0">102 MB</td>
+              <td data-label="mu"><strong>2.7 MB</strong> (38x less)</td>
             </tr>
             <tr>
               <th scope="row">Local CPU overhead per run</th>
               <td data-label="pi 1.10.0">0.35 s (Node/JS)</td>
-              <td data-label="mu"><strong>0.02 s</strong> (Rust)</td>
+              <td data-label="mu"><strong>under 0.01 s</strong> (Rust)</td>
+            </tr>
+            <tr>
+              <th scope="row">Peak RAM (one-shot)</th>
+              <td data-label="pi 1.10.0">135.6 MB</td>
+              <td data-label="mu"><strong>13.6 MB</strong> (10x less)</td>
             </tr>
             <tr>
               <th scope="row">One-shot (<code>copilot/gpt-5.6-luna</code>, reasoning off)</th>
-              <td data-label="pi 1.10.0">1.29 s avg</td>
-              <td data-label="mu"><strong>0.85 s avg</strong> (-34%)</td>
+              <td data-label="pi 1.10.0">1.42 s avg</td>
+              <td data-label="mu"><strong>1.27 s avg</strong> (-11%)</td>
             </tr>
             <tr>
               <th scope="row">Runtime and size</th>
               <td data-label="pi 1.10.0">Node.js and npm packages</td>
-              <td data-label="mu">Single binary (6 MB)</td>
+              <td data-label="mu">Single binary (3.4 MB)</td>
             </tr>
             <tr>
               <th scope="row">Hermetic isolation</th>
-              <td data-label="pi 1.10.0">6+ flags</td>
+              <td data-label="pi 1.10.0">7 flags</td>
               <td data-label="mu"><code>--no-tools --no-session --no-config</code></td>
             </tr>
           </tbody>

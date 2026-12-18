@@ -4,7 +4,7 @@
 
 # mu-harness (`mu`)
 
-`mu` is a personal terminal agent written in Rust. It compiles to a single 5.8 MB binary and starts in 4 to 7 ms.
+`mu` is a personal terminal agent written in Rust. It compiles to a single 3.4 MB binary and starts in about 5 ms.
 
 The name comes from the Greek letter μ, the SI prefix for micro (10^-6). It reflects a small binary, short startup time, and a single `bash` tool, and pairs with [Pi](https://pi.dev/), which inspired its hermetic CLI flags.
 
@@ -74,15 +74,16 @@ mu models --json
 
 Measured on Apple Silicon macOS against `pi 1.10.0` using the same GitHub Copilot Enterprise account, the same Italian dictation prompt, the same system prompt, and hermetic flags with no tools and no session across 3 runs each:
 
-| Metric | `pi` 1.10.0 | `mu` 0.1.0 |
+| Metric | `pi` 1.10.0 | `mu` 0.1.2 |
 | :--- | :---: | :---: |
-| Cold start (`--version`) | 184 ms | 7 ms (26x faster) |
-| Local CPU overhead per run | 0.35 s (Node/JS) | 0.02 s (Rust) |
-| One-shot (`copilot/claude-haiku-4.5`) | 1.48 s avg (0.96 to 2.31 s) | 0.97 s avg (0.80 to 1.09 s, -34%) |
-| One-shot (`copilot/gpt-5.6-luna`, reasoning off) | 1.29 s avg (1.00 to 1.87 s) | 0.85 s avg (0.73 to 0.96 s, -34%) |
-| Runtime and size | Node.js and npm packages | Single binary (5.8 MB) |
-| Hermetic isolation | 6+ flags, settings next to auth | `--no-tools --no-session --no-config`, isolated `auth.json` |
-| Agent tools | `bash`, `read`, `write`, `edit`, extensions, skills | One stateless `bash` tool, spill-to-file, meter |
+| Cold start (`--version`) | 159 ms | 5.4 ms (29x faster) |
+| Peak RAM (`--version`) | 102 MB | 2.7 MB (38x less) |
+| Local CPU overhead per run | 0.35 s (Node/JS) | under 0.01 s (Rust) |
+| Peak RAM (one-shot) | 135.6 MB | 13.6 MB (10x less) |
+| One-shot (`copilot/gpt-5.6-luna`, reasoning off) | 1.42 s avg (1.03 to 2.15 s) | 1.27 s avg (0.99 to 1.78 s, -11%) |
+| Runtime and size | Node.js and npm packages | Single binary (3.4 MB) |
+| Hermetic isolation | 7 flags, settings next to auth | `--no-tools --no-session --no-config`, isolated `auth.json` |
+| Agent tools | `bash`, `read`, `write`, `edit`, extensions, skills | One stateless `bash` tool, streaming spill-to-file, meter |
 | Interactive UI | Full TUI and extension ecosystem | Inline terminal UI with native scrollback |
 
 `mu` trades breadth for speed and isolation. It starts faster, uses less disk space, and isolates runs for shell pipelines and host apps like Dimmela and Takku. `pi` covers more ground for interactive coding with extensions, skills, and more built-in providers.
