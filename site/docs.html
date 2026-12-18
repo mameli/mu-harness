@@ -1,0 +1,359 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Usage Guide — mu</title>
+  <meta name="description" content="Complete usage guide for mu (mu-harness): installation, OAuth login, config aliases, interactive TUI shortcuts, sessions, and hermetic CLI mode.">
+  <link rel="icon" href="logo.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+
+  <header class="site-header">
+    <div class="header-inner">
+      <a class="brand" href="index.html">
+        <svg viewBox="0 0 800 800" aria-hidden="true">
+          <path fill="currentColor" d="M165.29 165.29 H282.65 V400 H517.36 V165.29 H634.72 V517.36 H282.65 V634.72 H165.29 Z"/>
+        </svg>
+        <span>mu</span>
+        <span class="brand-version">v0.1.1</span>
+      </a>
+
+      <nav class="site-nav" aria-label="Primary">
+        <ul>
+          <li><a href="index.html">Home</a></li>
+          <li><a href="docs.html" aria-current="page">Guide</a></li>
+          <li><a href="https://github.com/mameli/mu-harness">GitHub</a></li>
+        </ul>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main" class="page">
+    <div class="docs-layout">
+      <aside class="docs-toc" aria-label="On this page">
+        <p class="docs-toc-title">On this page</p>
+        <ul>
+          <li><a href="#install">Installation</a></li>
+          <li><a href="#auth">Authentication</a></li>
+          <li><a href="#config">Configuration &amp; aliases</a></li>
+          <li><a href="#interactive">Interactive TUI</a></li>
+          <li><a href="#sessions">Sessions &amp; compaction</a></li>
+          <li><a href="#cli">One-shot &amp; hermetic CLI</a></li>
+          <li><a href="#reference">Flags &amp; exit codes</a></li>
+        </ul>
+      </aside>
+
+      <article class="docs-content">
+        <h1>Usage guide</h1>
+        <p class="docs-intro">
+          Everything you need to install, configure, and use <code>mu</code> both interactively in your terminal and inside shell scripts or host applications.
+        </p>
+
+        <h2 id="install">Installation</h2>
+        <p>Install a prebuilt native binary via Homebrew on macOS or Linux:</p>
+        <div class="code-block">
+          <button class="copy-btn" type="button" data-copy="brew install mameli/mu/mu">Copy</button>
+          <pre><code>brew install mameli/mu/mu</code></pre>
+        </div>
+
+        <p>Or build from source with Cargo:</p>
+        <div class="code-block">
+          <button class="copy-btn" type="button" data-copy="cargo install --git https://github.com/mameli/mu-harness mu-cli">Copy</button>
+          <pre><code>cargo install --git https://github.com/mameli/mu-harness mu-cli</code></pre>
+        </div>
+
+        <h2 id="auth">Authentication</h2>
+        <p>
+          Credentials are stored in an isolated <code>~/.config/mu-harness/auth.json</code> file with <code>0600</code> permissions.
+          OAuth providers (<code>codex</code> and <code>copilot</code>) never silently fall back to ambient environment variables like <code>OPENAI_API_KEY</code> or <code>GITHUB_TOKEN</code>.
+        </p>
+
+        <div class="code-block">
+          <button class="copy-btn" type="button" data-copy="mu auth login codex
+mu auth login copilot
+mu auth login copilot --enterprise company.ghe.com
+mu auth login openrouter">Copy</button>
+          <pre><code># OpenAI / ChatGPT Codex OAuth (PKCE; add --device on headless servers)
+mu auth login codex
+
+# GitHub Copilot Device Flow (and GitHub Enterprise)
+mu auth login copilot
+mu auth login copilot --enterprise company.ghe.com
+
+# OpenRouter API key
+mu auth login openrouter</code></pre>
+        </div>
+
+        <h3>Inspecting credentials and exporting tokens</h3>
+        <div class="code-block">
+          <button class="copy-btn" type="button" data-copy="mu auth status --json
+mu auth print-token copilot
+mu auth logout copilot">Copy</button>
+          <pre><code>mu auth status --json          # Local status check (no network call)
+mu auth print-token copilot    # Prints raw token on stdout (refreshes OAuth if expired)
+mu auth logout copilot         # Remove stored credentials</code></pre>
+        </div>
+
+        <h2 id="config">Configuration &amp; aliases</h2>
+        <p>
+          On first interactive launch without a default model, <code>mu</code> opens a model picker and saves your choice to <code>~/.config/mu-harness/config.toml</code>.
+          You can also edit the file directly to define model aliases, default reasoning, or custom OpenAI-compatible endpoints (Ollama, MLX, llama.cpp, Groq, etc.).
+        </p>
+
+        <div class="code-block">
+          <button class="copy-btn" type="button" data-copy='default_model = "copilot/gpt-5.6-luna"
+default_reasoning = "low"
+bash_timeout_secs = 60
+
+[aliases]
+fast = "copilot/gpt-5.6-luna:off"
+smart = "copilot/claude-sonnet-5.5:high"
+
+[providers.ollama]
+base_url = "http://127.0.0.1:11434/v1"
+wire = "openai-chat-completions"'>Copy</button>
+          <pre><code>default_model = "copilot/gpt-5.6-luna"
+default_reasoning = "low"
+bash_timeout_secs = 60
+
+[aliases]
+fast = "copilot/gpt-5.6-luna:off"
+smart = "copilot/claude-sonnet-5.5:high"
+
+[providers.ollama]
+base_url = "http://127.0.0.1:11434/v1"
+wire = "openai-chat-completions"</code></pre>
+        </div>
+
+        <h3>Model shorthand &amp; fuzzy matching</h3>
+        <p>You can pass a reasoning level directly after <code>:</code> or use a short fuzzy query instead of the full <code>provider/model</code> string:</p>
+        <div class="code-block">
+          <button class="copy-btn" type="button" data-copy="mu -m copilot/gpt-5.6-luna:high
+mu -m fast
+mu -m sonnet-5.5:low">Copy</button>
+          <pre><code>mu -m copilot/gpt-5.6-luna:high   # Explicit provider/model + reasoning suffix
+mu -m fast                        # Configured alias from [aliases]
+mu -m sonnet-5.5:low              # Fuzzy match against available models</code></pre>
+        </div>
+
+        <h2 id="interactive">Interactive TUI</h2>
+        <p>
+          Running <code>mu</code> in a terminal starts the inline UI, which preserves native terminal scrollback and remembers up to 200 prompts in persistent history.
+          Pass a positional prompt to run the first turn immediately and stay in the session:
+        </p>
+
+        <div class="code-block">
+          <button class="copy-btn" type="button" data-copy='mu "Explain @src/main.rs"'>Copy</button>
+          <pre><code>mu "Explain @src/main.rs"</code></pre>
+        </div>
+
+        <h3>Slash commands</h3>
+        <div tabindex="0" role="region" aria-labelledby="slash-caption" class="table-wrapper">
+          <table>
+            <caption id="slash-caption">Available interactive slash commands</caption>
+            <thead>
+              <tr>
+                <th scope="col">Command</th>
+                <th scope="col">Action</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th scope="row"><code>/model [spec]</code></th>
+                <td data-label="Action">Switch model (supports aliases, fuzzy queries, and <code>:reasoning</code>; opens interactive picker if omitted).</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>/default</code></th>
+                <td data-label="Action">Save the active model as <code>default_model</code> in <code>config.toml</code>.</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>/reasoning &lt;level&gt;</code></th>
+                <td data-label="Action">Set reasoning effort to <code>off</code>, <code>low</code>, <code>medium</code>, <code>high</code>, or <code>default</code>.</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>/resume</code></th>
+                <td data-label="Action">Open the session picker for the current working directory.</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>/compact [focus]</code></th>
+                <td data-label="Action">Summarize the conversation into a compact working context and persist it to the session log.</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>/copy</code></th>
+                <td data-label="Action">Copy the last assistant response to the system clipboard.</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>/clear</code></th>
+                <td data-label="Action">Clear conversation context and start a fresh session.</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>/exit</code></th>
+                <td data-label="Action">Exit <code>mu</code> (also <code>/quit</code> or <code>Ctrl+D</code>).</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3>Keyboard shortcuts &amp; inline syntax</h3>
+        <ul>
+          <li><code>Shift+Tab</code> cycles the reasoning level live in the composer without losing your draft.</li>
+          <li><code>Ctrl+G</code> opens the current draft in <code>$VISUAL</code> or <code>$EDITOR</code> (fallback <code>vi</code>) and loads it back on save.</li>
+          <li><code>Shift+Enter</code>, <code>Alt+Enter</code>, or <code>Ctrl+J</code> inserts a newline; <code>↑</code> / <code>↓</code> navigates persistent history.</li>
+          <li><code>!cmd</code> runs a shell command and adds its output to the model context; <code>!!cmd</code> runs locally without adding to context.</li>
+          <li><code>@path</code> attaches the contents of any existing file inline in your prompt (non-file <code>@tokens</code> are left untouched).</li>
+        </ul>
+
+        <h2 id="sessions">Sessions &amp; compaction</h2>
+        <p>
+          By default, conversations are appended to JSONL files under <code>~/.local/share/mu-harness/sessions/</code>, tagged with the working directory.
+          Empty sessions are never written to disk.
+        </p>
+
+        <div class="code-block">
+          <button class="copy-btn" type="button" data-copy="mu --continue
+mu --resume
+mu --session my-refactor">Copy</button>
+          <pre><code>mu --continue              # Resume the latest session for the current directory
+mu --resume                # Open interactive session picker (-r)
+mu --session my-refactor   # Open or create a named session ID or file path</code></pre>
+        </div>
+
+        <p>
+          When a session grows long, run <code>/compact</code> (optionally with a focus note such as <code>/compact keep failing tests</code>).
+          <code>mu</code> writes an append-only <code>compact</code> record to the JSONL file so original turns remain preserved on disk while future turns and <code>--continue</code> load the compact summary.
+        </p>
+
+        <h2 id="cli">One-shot &amp; hermetic CLI</h2>
+        <p>
+          For scripts, shell pipelines, and host apps (such as Dimmela or Takku), combine <code>-p</code> or piped <code>stdin</code> with the three hermetic flags:
+        </p>
+
+        <div class="code-block">
+          <button class="copy-btn" type="button" data-copy='cat transcript.txt | mu -p "Clean up punctuation" \
+  --no-tools --no-session --no-config \
+  --model copilot/gpt-5.6-luna:off'>Copy</button>
+          <pre><code>cat transcript.txt | mu -p "Clean up punctuation" \
+  --no-tools --no-session --no-config \
+  --model copilot/gpt-5.6-luna:off</code></pre>
+        </div>
+
+        <p>
+          In one-shot mode, <code>stdout</code> contains <strong>only</strong> the streamed model response. Tool traces, meters, and single-line errors go exclusively to <code>stderr</code>.
+          Pass <code>--jsonl</code> to emit typed JSONL events on <code>stdout</code> instead.
+        </p>
+
+        <h3>System prompts &amp; AGENTS.md</h3>
+        <p>
+          In agent mode (when neither <code>--no-tools</code> nor <code>--no-config</code> is set), <code>mu</code> automatically includes <code>AGENTS.md</code> from the current working directory.
+          Use <code>--system-prompt</code> to replace the built-in system prompt, or <code>--append-system-prompt</code> (repeatable) to add extra rules without losing it:
+        </p>
+
+        <div class="code-block">
+          <button class="copy-btn" type="button" data-copy='mu -p "Review @src/main.rs" --append-system-prompt "Be terse." --append-system-prompt @rules.md'>Copy</button>
+          <pre><code>mu -p "Review @src/main.rs" \
+  --append-system-prompt "Be terse." \
+  --append-system-prompt @rules.md</code></pre>
+        </div>
+
+        <h2 id="reference">Flags &amp; exit codes</h2>
+        <div tabindex="0" role="region" aria-labelledby="flags-caption" class="table-wrapper">
+          <table>
+            <caption id="flags-caption">CLI flags reference</caption>
+            <thead>
+              <tr>
+                <th scope="col">Flag</th>
+                <th scope="col">Description</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th scope="row"><code>-p, --prompt &lt;TEXT&gt;</code></th>
+                <td data-label="Description">Run a single turn and exit. Combined with piped <code>stdin</code> when present.</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>-m, --model &lt;SPEC&gt;</code></th>
+                <td data-label="Description"><code>provider/model</code>, alias, or fuzzy query, with optional <code>:off|low|medium|high</code> suffix.</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>--reasoning &lt;LEVEL&gt;</code></th>
+                <td data-label="Description">Explicit reasoning effort (<code>off</code>, <code>low</code>, <code>medium</code>, <code>high</code>). Overrides model suffix and config default.</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>--system-prompt &lt;TEXT|@FILE&gt;</code></th>
+                <td data-label="Description">Replace the default system prompt. Prefix with <code>@</code> to load from a file.</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>--append-system-prompt &lt;TEXT|@FILE&gt;</code></th>
+                <td data-label="Description">Append text or file contents to the system prompt (repeatable).</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>--no-tools</code></th>
+                <td data-label="Description">Disable the <code>bash</code> tool and run a single completion turn.</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>--no-session</code></th>
+                <td data-label="Description">Keep state strictly in memory; read and write no session or history files.</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>--no-config</code></th>
+                <td data-label="Description">Ignore <code>config.toml</code> and <code>AGENTS.md</code>; requires <code>--model</code>.</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>-c, --continue</code> / <code>-r, --resume</code></th>
+                <td data-label="Description">Resume the latest session or pick a saved session for the current directory.</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>--jsonl</code></th>
+                <td data-label="Description">Emit structured JSONL events to <code>stdout</code>.</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>--bash-timeout &lt;SECS&gt;</code></th>
+                <td data-label="Description">Override the per-command <code>bash</code> timeout (default: 60s).</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3>Exit codes</h3>
+        <ul>
+          <li><code>0</code> — Success.</li>
+          <li><code>1</code> — Runtime, network, or provider API error.</li>
+          <li><code>2</code> — CLI usage error, invalid flags, or malformed <code>config.toml</code>.</li>
+          <li><code>3</code> — Missing, expired, or rejected authentication.</li>
+          <li><code>130</code> — Interrupted by <code>Ctrl+C</code> (<code>SIGINT</code>).</li>
+        </ul>
+      </article>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-inner">
+      <span>mu-harness · MIT License</span>
+      <div class="footer-links">
+        <a href="index.html">Home</a>
+        <a href="https://github.com/mameli/mu-harness">GitHub</a>
+        <a href="https://github.com/mameli/mu-harness/releases">Releases</a>
+      </div>
+    </div>
+  </footer>
+
+  <script>
+    document.querySelectorAll("[data-copy]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const text = btn.getAttribute("data-copy");
+        if (!text || !navigator.clipboard) return;
+        const original = btn.textContent;
+        try {
+          await navigator.clipboard.writeText(text);
+          btn.textContent = "Copied";
+          setTimeout(() => { btn.textContent = original; }, 1600);
+        } catch {}
+      });
+    });
+  </script>
+</body>
+</html>

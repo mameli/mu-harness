@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>mu — Fast, minimal personal agent harness</title>
+  <meta name="description" content="A ~6 MB native Rust agent harness with ~4–7 ms cold start, a single stateless bash tool, isolated OAuth credentials, and hermetic CLI mode.">
+  <link rel="icon" href="logo.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+
+  <header class="site-header">
+    <div class="header-inner">
+      <a class="brand" href="index.html">
+        <svg viewBox="0 0 800 800" aria-hidden="true">
+          <path fill="currentColor" d="M165.29 165.29 H282.65 V400 H517.36 V165.29 H634.72 V517.36 H282.65 V634.72 H165.29 Z"/>
+        </svg>
+        <span>mu</span>
+        <span class="brand-version">v0.1.1</span>
+      </a>
+
+      <nav class="site-nav" aria-label="Primary">
+        <ul>
+          <li><a href="index.html" aria-current="page">Home</a></li>
+          <li><a href="docs.html">Guide</a></li>
+          <li><a href="https://github.com/mameli/mu-harness">GitHub</a></li>
+        </ul>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main" class="page">
+    <section class="hero">
+      <div class="hero-copy">
+        <h1>A fast, minimal agent harness for the terminal.</h1>
+        <p class="hero-lead">
+          <code>mu</code> is a single ~6 MB Rust binary with ~4–7 ms cold start.
+          It pairs a tiny core and a single stateless <code>bash</code> tool with strict hermetic CLI flags,
+          so it works equally well for everyday interactive terminal sessions and isolated shell pipelines.
+        </p>
+        <div class="hero-actions">
+          <a class="button-primary" href="docs.html">Read the guide</a>
+          <a class="button-secondary" href="https://github.com/mameli/mu-harness">View source</a>
+        </div>
+      </div>
+
+      <div class="terminal" aria-label="Quick start commands">
+        <div class="terminal-bar">
+          <span>Quick start</span>
+          <button class="copy-btn" type="button" data-copy="brew install mameli/mu/mu">Copy install</button>
+        </div>
+        <pre class="terminal-body"><code><span class="t-comment"># Install via Homebrew (macOS &amp; Linux)</span>
+<span class="t-prompt">$ </span>brew install mameli/mu/mu
+
+<span class="t-comment"># Sign in with your existing subscription or API key</span>
+<span class="t-prompt">$ </span>mu auth login copilot
+
+<span class="t-comment"># Start an interactive session (native scrollback, /resume, /compact, !cmd, @file)</span>
+<span class="t-prompt">$ </span>mu "Summarize @README.md"
+
+<span class="t-comment"># Or run a hermetic one-shot pipe (clean stdout, zero disk writes)</span>
+<span class="t-prompt">$ </span>cat transcript.txt | mu -p "Clean up punctuation" \
+    --no-tools --no-session --no-config --model copilot/gpt-5.6-luna:off</code></pre>
+      </div>
+    </section>
+
+    <section class="section">
+      <h2>Designed for speed and restraint</h2>
+      <p>
+        Instead of shipping a plugin ecosystem, an MCP client, or a full-screen TUI, <code>mu</code> focuses on the primitives that matter every day.
+      </p>
+
+      <div class="spec-grid">
+        <div class="spec-item">
+          <h3>Native Rust binary</h3>
+          <p>Compiles to a single ~6 MB executable with no Node or Python runtime. Starts in ~4–7 ms on Apple Silicon and headless Linux.</p>
+        </div>
+        <div class="spec-item">
+          <h3>Single stateless bash tool</h3>
+          <p>One tool covers reading, editing, searching, and running tests. Large outputs truncate cleanly and spill to a temp file so the model can inspect slices.</p>
+        </div>
+        <div class="spec-item">
+          <h3>Hermetic by default when piped</h3>
+          <p>Pass <code>--no-tools --no-session --no-config</code> for deterministic, zero-disk-write runs with clean <code>stdout</code>/<code>stderr</code> separation.</p>
+        </div>
+        <div class="spec-item">
+          <h3>Isolated credentials</h3>
+          <p>OAuth tokens for OpenAI Codex and GitHub Copilot (including Enterprise) live in <code>~/.config/mu-harness/auth.json</code> with <code>0600</code> permissions and never silently fall back to ambient env keys.</p>
+        </div>
+        <div class="spec-item">
+          <h3>Inline terminal UI</h3>
+          <p>Preserves your terminal's native scrollback while giving you <code>/model</code>, <code>/resume</code>, <code>/compact</code>, <code>/copy</code>, <code>Shift+Tab</code> reasoning cycling, <code>Ctrl+G</code> in <code>$EDITOR</code>, and persistent prompt history.</p>
+        </div>
+        <div class="spec-item">
+          <h3>Append-only JSONL sessions</h3>
+          <p>Every conversation is stored as plain JSONL per working directory. Resume with <code>--continue</code> or <code>--resume</code>, or compact long threads without losing history.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="section">
+      <h2>Measured overhead</h2>
+      <p>
+        Measured head-to-head on macOS (Apple Silicon) against <code>pi 1.10.0</code> using the same account, prompt, system prompt, and hermetic flags (3 runs each).
+      </p>
+
+      <div tabindex="0" role="region" aria-labelledby="bench-caption" class="table-wrapper">
+        <table>
+          <caption id="bench-caption">Head-to-head comparison between pi 1.10.0 and mu</caption>
+          <thead>
+            <tr>
+              <th scope="col">Metric</th>
+              <th scope="col">pi (1.10.0)</th>
+              <th scope="col">mu</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <th scope="row">Cold start (<code>--version</code>)</th>
+              <td data-label="pi (1.10.0)">184 ms</td>
+              <td data-label="mu"><strong>7 ms</strong> (~26x faster)</td>
+            </tr>
+            <tr>
+              <th scope="row">Local CPU overhead per run</th>
+              <td data-label="pi (1.10.0)">~0.35 s (Node/JS)</td>
+              <td data-label="mu"><strong>~0.02 s</strong> (Rust)</td>
+            </tr>
+            <tr>
+              <th scope="row">One-shot (<code>copilot/gpt-5.6-luna</code>, reasoning off)</th>
+              <td data-label="pi (1.10.0)">1.29 s avg</td>
+              <td data-label="mu"><strong>0.85 s avg</strong> (-34%)</td>
+            </tr>
+            <tr>
+              <th scope="row">Runtime footprint</th>
+              <td data-label="pi (1.10.0)">Node.js + npm packages</td>
+              <td data-label="mu">Single binary (~6 MB)</td>
+            </tr>
+            <tr>
+              <th scope="row">Hermetic isolation</th>
+              <td data-label="pi (1.10.0)">6+ flags</td>
+              <td data-label="mu"><code>--no-tools --no-session --no-config</code></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-inner">
+      <span>mu-harness · MIT License</span>
+      <div class="footer-links">
+        <a href="docs.html">Usage guide</a>
+        <a href="https://github.com/mameli/mu-harness">GitHub</a>
+        <a href="https://github.com/mameli/mu-harness/releases">Releases</a>
+      </div>
+    </div>
+  </footer>
+
+  <script>
+    document.querySelectorAll("[data-copy]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const text = btn.getAttribute("data-copy");
+        if (!text || !navigator.clipboard) return;
+        const original = btn.textContent;
+        try {
+          await navigator.clipboard.writeText(text);
+          btn.textContent = "Copied";
+          setTimeout(() => { btn.textContent = original; }, 1600);
+        } catch {}
+      });
+    });
+  </script>
+</body>
+</html>
