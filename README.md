@@ -4,7 +4,7 @@
 
 # mu-harness (`mu`)
 
-`mu` is a personal terminal agent written in Rust. It compiles to a single 3.4 MB binary and starts in about 5 ms.
+`mu` is a personal terminal agent written in Rust. It compiles to a single 3.5 MB binary and starts in under 10 ms.
 
 The name comes from the Greek letter μ, the SI prefix for micro (10^-6). It reflects a small binary, short startup time, and a minimal tool surface (`bash` and `view_image`), and pairs with [Pi](https://pi.dev/), which inspired its hermetic CLI flags.
 
@@ -82,14 +82,14 @@ mu models --json
 
 Measured on Apple Silicon macOS against `pi 1.10.0` using the same GitHub Copilot Enterprise account, the same Italian dictation prompt, the same system prompt, and hermetic flags with no tools and no session. Runs were interleaved (`n=20` for `--version`, `n=10` for one-shot) using `/usr/bin/time -l`:
 
-| Metric | `pi` 1.10.0 | `mu` 0.1.2 |
+| Metric | `pi` 1.10.0 | `mu` 0.1.5 |
 | :--- | :---: | :---: |
-| Cold start (`--version`, median, `n=20`) | 157.2 ms | 9.1 ms (17x faster) |
-| Peak RAM (`--version`, median) | 102.4 MB | 2.7 MB (37x less) |
-| Local CPU per one-shot (mean, `n=10`) | 355 ms (Node/JS) | 6 ms (Rust, 59x less) |
-| Peak RAM per one-shot (median) | 134.1 MB | 13.7 MB (10x less) |
-| One-shot (`copilot/gpt-5.6-luna`, reasoning off, `n=10`) | 1.10 s median (1.06 to 1.26 s) | 0.94 s median (0.91 to 1.01 s, -15%) |
-| Runtime and size | Node.js and npm packages | Single binary (3.4 MB) |
+| Cold start (`--version`, median, `n=20`) | 157.4 ms | 7.8 ms (20x faster) |
+| Peak RAM (`--version`, median) | 102.4 MB | 2.8 MB (37x less) |
+| Local CPU per one-shot (mean, `n=10`) | 351 ms (Node/JS) | <10 ms (Rust, >35x less) |
+| Peak RAM per one-shot (median) | 135.2 MB | 13.6 MB (10x less) |
+| One-shot (`copilot/gpt-5.6-luna`, reasoning off, `n=10`) | 1.11 s median (1.04 to 1.23 s) | 0.88 s median (0.83 to 1.48 s, -21%) |
+| Runtime and size | Node.js and npm packages | Single binary (3.5 MB) |
 | Hermetic isolation | 7 flags, settings next to auth | `--no-tools --no-session --no-config`, isolated `auth.json` |
 | Agent tools | `bash`, `read`, `write`, `edit`, extensions, skills | `bash` (stateless, spill-to-file) + `view_image`, meter |
 | Interactive UI | Full TUI and extension ecosystem | Inline terminal UI with native scrollback |

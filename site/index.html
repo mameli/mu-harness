@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
   <title>mu, a fast terminal agent in Rust</title>
-  <meta name="description" content="A 3.4 MB native Rust terminal agent with 5 ms cold start, sandboxed bash + view_image tools, isolated OAuth credentials, and hermetic CLI flags.">
+  <meta name="description" content="A 3.5 MB native Rust terminal agent with <10 ms cold start, sandboxed bash + view_image tools, isolated OAuth credentials, and hermetic CLI flags.">
   <link rel="icon" href="logo.svg" type="image/svg+xml">
   <link rel="preload" href="fonts/EBGaramond-Regular.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="style.css">
@@ -38,7 +38,7 @@
       <div class="hero-copy">
         <h1>A fast terminal agent in Rust.</h1>
         <p class="hero-lead">
-          <code>mu</code> is a single 3.4 MB Rust binary that starts in about 5 ms.
+          <code>mu</code> is a single 3.5 MB Rust binary that starts in under 10 ms.
           It runs with two minimal tools (<code>bash</code> and <code>view_image</code>) and hermetic CLI flags, so you can use it in an interactive terminal or inside a shell pipe.
         </p>
         <div class="hero-actions">
@@ -83,7 +83,7 @@
       <div class="spec-grid">
         <div class="spec-item">
           <h3>Native Rust binary</h3>
-          <p>Compiles to one 3.4 MB executable with no Node or Python runtime. Starts in about 5 ms on Apple Silicon and headless Linux.</p>
+          <p>Compiles to one 3.5 MB executable with no Node or Python runtime. Starts in under 10 ms on Apple Silicon and headless Linux.</p>
         </div>
         <div class="spec-item">
           <h3>Two minimal tools</h3>
@@ -116,49 +116,49 @@
 
       <div tabindex="0" role="region" aria-labelledby="bench-caption" class="table-wrapper">
         <table>
-          <caption id="bench-caption">Interleaved comparison between pi 1.10.0 and mu 0.1.2</caption>
+          <caption id="bench-caption">Interleaved comparison between pi 1.10.0 and mu 0.1.5</caption>
           <thead>
             <tr>
               <th scope="col">Metric</th>
               <th scope="col">pi 1.10.0</th>
-              <th scope="col">mu 0.1.2</th>
+              <th scope="col">mu 0.1.5</th>
             </tr>
           </thead>
           <tbody>
             <tr>
               <th scope="row">Cold start (<code>--version</code>, median)</th>
-              <td data-label="pi 1.10.0">157.2 ms</td>
-              <td data-label="mu 0.1.2"><strong>9.1 ms</strong> (17x faster)</td>
+              <td data-label="pi 1.10.0">157.4 ms</td>
+              <td data-label="mu 0.1.5"><strong>7.8 ms</strong> (20x faster)</td>
             </tr>
             <tr>
               <th scope="row">Peak RAM (<code>--version</code>, median)</th>
               <td data-label="pi 1.10.0">102.4 MB</td>
-              <td data-label="mu 0.1.2"><strong>2.7 MB</strong> (37x less)</td>
+              <td data-label="mu 0.1.5"><strong>2.8 MB</strong> (37x less)</td>
             </tr>
             <tr>
               <th scope="row">Local CPU per one-shot (mean)</th>
-              <td data-label="pi 1.10.0">355 ms (Node/JS)</td>
-              <td data-label="mu 0.1.2"><strong>6 ms</strong> (Rust, 59x less)</td>
+              <td data-label="pi 1.10.0">351 ms (Node/JS)</td>
+              <td data-label="mu 0.1.5"><strong>&lt;10 ms</strong> (Rust, &gt;35x less)</td>
             </tr>
             <tr>
               <th scope="row">Peak RAM per one-shot (median)</th>
-              <td data-label="pi 1.10.0">134.1 MB</td>
-              <td data-label="mu 0.1.2"><strong>13.7 MB</strong> (10x less)</td>
+              <td data-label="pi 1.10.0">135.2 MB</td>
+              <td data-label="mu 0.1.5"><strong>13.6 MB</strong> (10x less)</td>
             </tr>
             <tr>
               <th scope="row">One-shot (<code>copilot/gpt-5.6-luna</code>, reasoning off)</th>
-              <td data-label="pi 1.10.0">1.10 s median (1.06 to 1.26 s)</td>
-              <td data-label="mu 0.1.2"><strong>0.94 s median</strong> (0.91 to 1.01 s, -15%)</td>
+              <td data-label="pi 1.10.0">1.11 s median (1.04 to 1.23 s)</td>
+              <td data-label="mu 0.1.5"><strong>0.88 s median</strong> (0.83 to 1.48 s, -21%)</td>
             </tr>
             <tr>
               <th scope="row">Runtime and size</th>
               <td data-label="pi 1.10.0">Node.js and npm packages</td>
-              <td data-label="mu 0.1.2">Single binary (3.4 MB)</td>
+              <td data-label="mu 0.1.5">Single binary (3.5 MB)</td>
             </tr>
             <tr>
               <th scope="row">Hermetic isolation</th>
               <td data-label="pi 1.10.0">7 flags</td>
-              <td data-label="mu 0.1.2"><code>--no-tools --no-session --no-config</code></td>
+              <td data-label="mu 0.1.5"><code>--no-tools --no-session --no-config</code></td>
             </tr>
           </tbody>
         </table>
