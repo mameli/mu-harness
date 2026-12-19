@@ -4,17 +4,20 @@ use crate::image::{load_image_for_model, view_image_tool_definition};
 use crate::provider::{CompletionRequest, EndpointConfig, stream_completion};
 use crate::sandbox::{SandboxMode, SandboxSession};
 use crate::shell::{bash_tool_definition, run_bash, run_bash_with_sandbox};
-use crate::types::{ImageAttachment, Message, ReasoningLevel, Role, Usage};
+use crate::types::{ImageAttachment, JsonSchemaFormat, Message, ReasoningLevel, Role, Usage};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
+
+const CONNECT_TIMEOUT_SECS: u64 = 15;
 
 fn shared_http_client() -> Result<&'static reqwest::Client, CoreError> {
     static CLIENT: OnceLock<Result<reqwest::Client, String>> = OnceLock::new();
     CLIENT
         .get_or_init(|| {
             reqwest::Client::builder()
+                .connect_timeout(Duration::from_secs(CONNECT_TIMEOUT_SECS))
                 .build()
                 .map_err(|e| format!("failed to initialize HTTP client: {e}"))
         })
@@ -32,6 +35,10 @@ pub struct AgentOptions {
     pub no_tools: bool,
     pub no_config: bool,
     pub bash_timeout_secs: u64,
+    pub request_timeout_secs: u64,
+    pub max_retries: u32,
+    pub max_turns: Option<u32>,
+    pub json_schema: Option<JsonSchemaFormat>,
     pub sandbox: Option<Arc<SandboxSession>>,
 }
 
@@ -154,6 +161,8 @@ pub async fn run_agent_turn(
     let mut turn: u32 = 0;
     let mut total_usage = Usage::default();
 
+    let request_timeout = Duration::from_secs(opts.request_timeout_secs.max(1));
+
     loop {
         turn += 1;
         let request = CompletionRequest {
@@ -161,16 +170,21 @@ pub async fn run_agent_turn(
             messages,
             tools: &tools,
             reasoning: opts.reasoning,
+            json_schema: opts.json_schema.as_ref(),
+            request_timeout,
+            max_retries: opts.max_retries,
         };
 
         let output = stream_completion(client, &opts.endpoint, &request, events).await?;
         total_usage.input_tokens = output.usage.input_tokens;
         total_usage.output_tokens += output.usage.output_tokens;
+        total_usage.cached_tokens = output.usage.cached_tokens;
 
         let elapsed_ms = started.elapsed().as_millis() as u64;
         let _ = events.send(Event::Meter {
             input_tokens: output.usage.input_tokens,
             output_tokens: output.usage.output_tokens,
+            cached_tokens: output.usage.cached_tokens,
             turn,
             elapsed_ms,
         });
@@ -185,6 +199,14 @@ pub async fn run_agent_turn(
                 finish_reason: output.finish_reason,
             });
             return Ok(total_usage);
+        }
+
+        if let Some(max) = opts.max_turns
+            && turn >= max
+        {
+            return Err(CoreError::Provider(format!(
+                "reached max turns ({max}) before completion"
+            )));
         }
 
         let mut pending_images: Vec<ImageAttachment> = Vec::new();
@@ -224,6 +246,7 @@ pub async fn run_agent_turn(
                     res.duration_ms,
                     output.usage.input_tokens,
                     output.usage.output_tokens,
+                    output.usage.cached_tokens,
                     turn,
                     started.elapsed().as_millis() as u64,
                 );
@@ -262,6 +285,7 @@ pub async fn run_agent_turn(
                             duration_ms,
                             output.usage.input_tokens,
                             output.usage.output_tokens,
+                            output.usage.cached_tokens,
                             turn,
                             started.elapsed().as_millis() as u64,
                         );
@@ -281,6 +305,7 @@ pub async fn run_agent_turn(
                             duration_ms,
                             output.usage.input_tokens,
                             output.usage.output_tokens,
+                            output.usage.cached_tokens,
                             turn,
                             started.elapsed().as_millis() as u64,
                         );
@@ -322,13 +347,20 @@ fn format_meter_footer(
     duration_ms: u64,
     input_tokens: u64,
     output_tokens: u64,
+    cached_tokens: u64,
     turn: u32,
     elapsed_ms: u64,
 ) -> String {
     let elapsed_s = elapsed_ms as f64 / 1000.0;
-    format!(
-        "[exit: {exit_code} | {duration_ms}ms | tokens: {input_tokens}in/{output_tokens}out | turn: {turn} | elapsed: {elapsed_s:.1}s]"
-    )
+    if cached_tokens > 0 {
+        format!(
+            "[exit: {exit_code} | {duration_ms}ms | tokens: {input_tokens}in ({cached_tokens} cached)/{output_tokens}out | turn: {turn} | elapsed: {elapsed_s:.1}s]"
+        )
+    } else {
+        format!(
+            "[exit: {exit_code} | {duration_ms}ms | tokens: {input_tokens}in/{output_tokens}out | turn: {turn} | elapsed: {elapsed_s:.1}s]"
+        )
+    }
 }
 
 /// Summarize a conversation into a compact context message using the active model.
@@ -379,6 +411,9 @@ pub async fn compact_conversation(
         messages: &req_messages,
         tools: &[],
         reasoning: opts.reasoning,
+        json_schema: None,
+        request_timeout: Duration::from_secs(opts.request_timeout_secs.max(1)),
+        max_retries: opts.max_retries,
     };
 
     let (tx, _rx) = mpsc::unbounded_channel();

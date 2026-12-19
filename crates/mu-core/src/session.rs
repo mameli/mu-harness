@@ -26,6 +26,10 @@ pub struct SessionSummary {
     pub preview: String,
 }
 
+fn is_zero(v: &u64) -> bool {
+    *v == 0
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum SessionRecord {
@@ -44,6 +48,8 @@ pub enum SessionRecord {
     Usage {
         input_tokens: u64,
         output_tokens: u64,
+        #[serde(default, skip_serializing_if = "is_zero")]
+        cached_tokens: u64,
     },
 }
 
@@ -322,6 +328,7 @@ impl SessionHandle {
         self.append_record(&SessionRecord::Usage {
             input_tokens: usage.input_tokens,
             output_tokens: usage.output_tokens,
+            cached_tokens: usage.cached_tokens,
         })
     }
 

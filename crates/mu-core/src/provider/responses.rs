@@ -1,6 +1,9 @@
 use crate::error::CoreError;
 use crate::events::Event;
-use crate::provider::{CompletionRequest, EndpointConfig, TurnOutput};
+use crate::provider::{
+    AttemptError, CompletionRequest, EndpointConfig, TurnOutput, is_retryable_status,
+    parse_retry_after,
+};
 use crate::types::{Role, ToolCallData, Usage};
 use futures_util::StreamExt;
 use serde::Serialize;
@@ -19,6 +22,21 @@ struct ResponsesBody<'a> {
     tools: Vec<ResponsesTool<'a>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     reasoning: Option<ReasoningEffort<'static>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    text: Option<ResponsesTextConfig<'a>>,
+}
+
+#[derive(Serialize)]
+struct ResponsesTextConfig<'a> {
+    format: ResponsesJsonSchemaFormat<'a>,
+}
+
+#[derive(Serialize)]
+struct ResponsesJsonSchemaFormat<'a> {
+    r#type: &'static str,
+    name: &'a str,
+    strict: bool,
+    schema: &'a Value,
 }
 
 #[derive(Serialize)]
@@ -85,12 +103,12 @@ struct PendingResponsesCall {
     arguments_raw: String,
 }
 
-pub async fn stream_responses(
+pub(crate) async fn stream_responses(
     client: &reqwest::Client,
     endpoint: &EndpointConfig,
     request: &CompletionRequest<'_>,
     events: &mpsc::UnboundedSender<Event>,
-) -> Result<TurnOutput, CoreError> {
+) -> Result<TurnOutput, AttemptError> {
     let url = format!("{}/responses", endpoint.base_url.trim_end_matches('/'));
 
     let mut instructions = String::new();
@@ -164,6 +182,15 @@ pub async fn stream_responses(
         })
         .collect();
 
+    let text_config = request.json_schema.map(|js| ResponsesTextConfig {
+        format: ResponsesJsonSchemaFormat {
+            r#type: "json_schema",
+            name: &js.name,
+            strict: js.strict,
+            schema: &js.schema,
+        },
+    });
+
     let body = ResponsesBody {
         model: request.model,
         instructions: &instructions,
@@ -176,6 +203,7 @@ pub async fn stream_responses(
             .map(|level| ReasoningEffort {
                 effort: level.as_wire_effort(),
             }),
+        text: text_config,
     };
 
     let mut req_builder = client.post(&url).json(&body);
@@ -186,20 +214,45 @@ pub async fn stream_responses(
         req_builder = req_builder.header(k, v);
     }
 
-    let response = req_builder
-        .send()
-        .await
-        .map_err(|e| CoreError::Network(format!("request failed: {e}")))?;
+    let response = match tokio::time::timeout(request.request_timeout, req_builder.send()).await {
+        Ok(Ok(resp)) => resp,
+        Ok(Err(e)) => {
+            return Err(AttemptError::retryable(
+                CoreError::Network(format!("request failed: {e}")),
+                None,
+            ));
+        }
+        Err(_) => {
+            return Err(AttemptError::retryable(
+                CoreError::Network(format!(
+                    "request timed out after {}s",
+                    request.request_timeout.as_secs()
+                )),
+                None,
+            ));
+        }
+    };
 
     let status = response.status();
     if !status.is_success() {
-        let raw = response.text().await.unwrap_or_default();
+        let code = status.as_u16();
+        let retry_after = parse_retry_after(response.headers());
+        let raw = tokio::time::timeout(request.request_timeout, response.text())
+            .await
+            .ok()
+            .and_then(Result::ok)
+            .unwrap_or_default();
         let reason = extract_error_message(&raw)
-            .unwrap_or_else(|| format!("HTTP {} from {}", status.as_u16(), endpoint.provider_name));
-        return if status.as_u16() == 401 || status.as_u16() == 403 {
-            Err(CoreError::Auth(reason))
+            .unwrap_or_else(|| format!("HTTP {} from {}", code, endpoint.provider_name));
+        let err = if code == 401 || code == 403 {
+            CoreError::Auth(reason)
         } else {
-            Err(CoreError::Provider(reason))
+            CoreError::Provider(reason)
+        };
+        return if is_retryable_status(code) {
+            Err(AttemptError::retryable(err, retry_after))
+        } else {
+            Err(AttemptError::fatal(err))
         };
     }
 
@@ -208,13 +261,40 @@ pub async fn stream_responses(
     let mut call_order: Vec<String> = Vec::new();
     let mut finish_reason = "stop".to_string();
     let mut usage = Usage::default();
+    let mut emitted_any_event = false;
 
     let mut stream = response.bytes_stream();
     let mut buffer: Vec<u8> = Vec::new();
     let mut current_event: Option<String> = None;
 
-    while let Some(chunk) = stream.next().await {
-        let bytes = chunk.map_err(|e| CoreError::Network(format!("stream read error: {e}")))?;
+    loop {
+        let next_chunk = match tokio::time::timeout(request.request_timeout, stream.next()).await {
+            Ok(Some(chunk)) => chunk,
+            Ok(None) => break,
+            Err(_) => {
+                let err = CoreError::Network(format!(
+                    "stream timed out after {}s of inactivity",
+                    request.request_timeout.as_secs()
+                ));
+                return if emitted_any_event {
+                    Err(AttemptError::fatal(err))
+                } else {
+                    Err(AttemptError::retryable(err, None))
+                };
+            }
+        };
+
+        let bytes = match next_chunk {
+            Ok(b) => b,
+            Err(e) => {
+                let err = CoreError::Network(format!("stream read error: {e}"));
+                return if emitted_any_event {
+                    Err(AttemptError::fatal(err))
+                } else {
+                    Err(AttemptError::retryable(err, None))
+                };
+            }
+        };
         buffer.extend_from_slice(&bytes);
 
         let mut start = 0;
@@ -224,7 +304,11 @@ pub async fn stream_responses(
             start = nl + 1;
 
             let line = std::str::from_utf8(raw_line)
-                .map_err(|e| CoreError::Provider(format!("invalid UTF-8 in SSE stream: {e}")))?
+                .map_err(|e| {
+                    AttemptError::fatal(CoreError::Provider(format!(
+                        "invalid UTF-8 in SSE stream: {e}"
+                    )))
+                })?
                 .trim_end_matches('\r');
 
             if line.is_empty() {
@@ -246,8 +330,11 @@ pub async fn stream_responses(
                 continue;
             }
 
-            let parsed: Value = serde_json::from_str(data)
-                .map_err(|e| CoreError::Provider(format!("malformed Responses SSE JSON: {e}")))?;
+            let parsed: Value = serde_json::from_str(data).map_err(|e| {
+                AttemptError::fatal(CoreError::Provider(format!(
+                    "malformed Responses SSE JSON: {e}"
+                )))
+            })?;
 
             let event_type = parsed
                 .get("type")
@@ -261,6 +348,7 @@ pub async fn stream_responses(
                         && !delta.is_empty()
                     {
                         text.push_str(delta);
+                        emitted_any_event = true;
                         let _ = events.send(Event::TextDelta {
                             text: delta.to_string(),
                         });
@@ -270,6 +358,7 @@ pub async fn stream_responses(
                     if let Some(delta) = parsed.get("delta").and_then(Value::as_str)
                         && !delta.is_empty()
                     {
+                        emitted_any_event = true;
                         let _ = events.send(Event::ReasoningDelta {
                             text: delta.to_string(),
                         });
@@ -372,6 +461,13 @@ pub async fn stream_responses(
                             if let Some(ot) = u.get("output_tokens").and_then(Value::as_u64) {
                                 usage.output_tokens = ot;
                             }
+                            if let Some(cached) = u
+                                .get("input_tokens_details")
+                                .and_then(|d| d.get("cached_tokens"))
+                                .and_then(Value::as_u64)
+                            {
+                                usage.cached_tokens = cached;
+                            }
                         }
                         if let Some(st) = resp_obj.get("status").and_then(Value::as_str) {
                             finish_reason = if st == "completed" {
@@ -395,7 +491,7 @@ pub async fn stream_responses(
                                 .and_then(Value::as_str)
                         })
                         .unwrap_or("provider stream error");
-                    return Err(CoreError::Provider(msg.to_string()));
+                    return Err(AttemptError::fatal(CoreError::Provider(msg.to_string())));
                 }
                 _ => {}
             }

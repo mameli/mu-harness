@@ -20,7 +20,7 @@
           <path fill="currentColor" d="M165.29 165.29 H282.65 V400 H517.36 V165.29 H634.72 V517.36 H282.65 V634.72 H165.29 Z"/>
         </svg>
         <span>mu</span>
-        <span class="brand-version">v0.1.5</span>
+        <span class="brand-version">v0.1.6</span>
       </a>
 
       <nav class="site-nav" aria-label="Primary">
@@ -307,21 +307,32 @@ mu --session my-refactor   # Open or create a named session ID or file path</cod
 
         <h2 id="cli">One-shot and hermetic CLI</h2>
         <p>
-          For scripts, shell pipelines, and host apps such as Dimmela or Takku, combine <code>-p</code> or piped <code>stdin</code> with the three hermetic flags:
+          For scripts, shell pipelines, and host apps such as Dimmela or Takku, use <code>--pipe</code> (shorthand for <code>--no-tools --no-session --no-config</code>) with <code>-p</code> or piped <code>stdin</code>:
         </p>
 
         <div class="code-block">
-          <button class="copy-btn" type="button" data-copy='cat transcript.txt | mu -p "Clean up punctuation" \
-  --no-tools --no-session --no-config \
+          <button class="copy-btn" type="button" data-copy='cat transcript.txt | mu --pipe -p "Clean up punctuation" \
   --model copilot/gpt-5.6-luna:off'>Copy</button>
-          <pre><code>cat transcript.txt | mu -p "Clean up punctuation" \
-  --no-tools --no-session --no-config \
+          <pre><code>cat transcript.txt | mu --pipe -p "Clean up punctuation" \
   --model copilot/gpt-5.6-luna:off</code></pre>
         </div>
 
         <p>
+          For structured extraction, pass a JSON Schema via <code>--json-schema</code> (inline JSON, file path, or <code>@file</code>) along with explicit <code>--timeout</code> and <code>--retries</code> controls:
+        </p>
+
+        <div class="code-block">
+          <button class="copy-btn" type="button" data-copy='cat notes.txt | mu --pipe -p "Extract action items" \
+  --model openrouter/openai/gpt-4.1-mini \
+  --json-schema @schema.json --timeout 30 --retries 2'>Copy</button>
+          <pre><code>cat notes.txt | mu --pipe -p "Extract action items" \
+  --model openrouter/openai/gpt-4.1-mini \
+  --json-schema @schema.json --timeout 30 --retries 2</code></pre>
+        </div>
+
+        <p>
           In one-shot mode, <code>stdout</code> receives only the streamed model response. Tool traces, meters, and single-line errors go to <code>stderr</code>.
-          Pass <code>--jsonl</code> to emit typed JSONL events on <code>stdout</code> instead.
+          Pass <code>--jsonl</code> to emit typed JSONL events (including <code>cached_tokens</code> when reported by the provider) on <code>stdout</code> instead.
         </p>
 
         <h3>System prompts and AGENTS.md</h3>
@@ -379,6 +390,26 @@ mu --session my-refactor   # Open or create a named session ID or file path</cod
               <tr>
                 <th scope="row"><code>--no-config</code></th>
                 <td data-label="Description">Ignore <code>config.toml</code> and <code>AGENTS.md</code>. Requires <code>--model</code>.</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>--pipe</code></th>
+                <td data-label="Description">Hermetic pipe shorthand equivalent to <code>--no-tools --no-session --no-config</code>.</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>--json-schema &lt;JSON|FILE|@FILE&gt;</code></th>
+                <td data-label="Description">Enforce structured JSON output matching a JSON Schema (works on both Chat Completions and OpenAI Responses).</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>--timeout &lt;SECS&gt;</code></th>
+                <td data-label="Description">HTTP request and stream-idle timeout in seconds. Default is 120 seconds (connect timeout is 15s).</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>--retries &lt;N&gt;</code></th>
+                <td data-label="Description">Max retries with exponential backoff on transient <code>429</code>/<code>5xx</code>/network errors before output starts. Default is 2 (<code>0</code> disables).</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>--max-turns &lt;N&gt;</code></th>
+                <td data-label="Description">Maximum model turns per prompt before stopping (must be &ge; 1).</td>
               </tr>
               <tr>
                 <th scope="row"><code>-c, --continue</code> / <code>-r, --resume</code></th>

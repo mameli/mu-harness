@@ -4,11 +4,19 @@
 
 # mu-harness (`mu`)
 
-`mu` is a personal terminal agent written in Rust. It compiles to a single 3.5 MB binary and starts in under 10 ms.
+`mu` is a fast, hermetic LLM runner and micro-agent written in Rust. It compiles to a single 3.6 MB binary and starts in under 10 ms.
 
-The name comes from the Greek letter μ, the SI prefix for micro (10^-6). It reflects a small binary, short startup time, and a minimal tool surface (`bash` and `view_image`), and pairs with [Pi](https://pi.dev/), which inspired its hermetic CLI flags.
+Think of it as **`curl` for LLMs, plus a minimal agent loop when you need one**: built primarily for shell pipelines, structured JSON extraction, and local host apps like [Dimmela](https://github.com/mameli/Dimmela) and [Takku](https://github.com/mameli/Takku), with a small `bash` + `view_image` loop ready for quick terminal tasks.
 
-`mu` combines the core of [FreeHand](https://github.com/microsoft/FreeHand) with the hermetic flags of [Pi](https://pi.dev/). It uses a short system prompt, a stateless `bash` tool with optional native OS sandboxing, a `view_image` tool for multimodal models, turn-scoped `reasoning_content` pass-through for thinking models, append-only JSONL sessions, and a per-turn token meter. It runs interactively in a terminal or as an isolated pipe for [Dimmela](https://github.com/mameli/Dimmela) and [Takku](https://github.com/mameli/Takku).
+**What it is not:** `mu` is intentionally not built for long interactive coding sessions. It has no file-editing tools (`read`/`edit`/`patch`), no plugin runtime, and no MCP client. For multi-file refactors or all-day coding, use a dedicated coding agent like [Pi](https://pi.dev/), Claude Code, or Codex.
+
+The name comes from the Greek letter μ, the SI prefix for micro (10^-6). It reflects a small binary, short startup time, and a minimal tool surface, combining the core loop of [FreeHand](https://github.com/microsoft/FreeHand) with the hermetic CLI flags inspired by [Pi](https://pi.dev/).
+
+Key capabilities:
+- **Hermetic pipe mode (`--pipe`)**: shorthand for `--no-tools --no-session --no-config`, emitting only the model response on `stdout` with zero disk writes.
+- **Automation reliability**: connect and stream-idle timeouts (`--timeout`), exponential-backoff retries on transient `429`/`5xx`/network errors (`--retries`), structured output via `--json-schema`, bounded agent loops via `--max-turns`, and `cached_tokens` tracking.
+- **Isolated credentials**: OAuth for OpenAI Codex and GitHub Copilot (including Enterprise) stored in `~/.config/mu-harness/auth.json` (`0600`), never leaking ambient env keys.
+- **Minimal fallback agent**: stateless `bash` (with optional native OS sandboxing via `sandbox-exec` / `bwrap` and spill-to-file truncation), `view_image`, turn-scoped `reasoning_content` pass-through, and append-only JSONL sessions.
 
 Read the usage guide at [mameli.github.io/mu-harness](https://mameli.github.io/mu-harness/).
 
@@ -64,13 +72,17 @@ mu "Summarize @README.md"
 mu --continue
 mu --resume
 
-# One-shot hermetic pipe (no tools, no session, no config, plain text on stdout)
-cat transcript.txt | mu -p "Clean up punctuation" \
-  --no-tools --no-session --no-config \
+# One-shot hermetic pipe (--pipe = --no-tools --no-session --no-config)
+cat transcript.txt | mu --pipe -p "Clean up punctuation" \
   --model copilot/gpt-5.6-luna:off
 
-# Append instructions without replacing the base system prompt
-mu -p "Review @src/main.rs" --append-system-prompt "Be terse."
+# Structured JSON output with timeout & retry control
+cat notes.txt | mu --pipe -p "Extract action items" \
+  --model openrouter/openai/gpt-4.1-mini \
+  --json-schema @schema.json --timeout 30 --retries 2
+
+# Bounded non-interactive agent run
+mu -p "Inspect @src/main.rs" --max-turns 5 --append-system-prompt "Be terse."
 
 # Discovery and token export
 mu auth status --json
@@ -82,15 +94,15 @@ mu models --json
 
 Measured on Apple Silicon macOS against `pi 1.10.0` using the same GitHub Copilot Enterprise account, the same Italian dictation prompt, the same system prompt, and hermetic flags with no tools and no session. Runs were interleaved (`n=20` for `--version`, `n=10` for one-shot) using `/usr/bin/time -l`:
 
-| Metric | `pi` 1.10.0 | `mu` 0.1.5 |
+| Metric | `pi` 1.10.0 | `mu` 0.1.6 |
 | :--- | :---: | :---: |
-| Cold start (`--version`, median, `n=20`) | 157.4 ms | 7.8 ms (20x faster) |
-| Peak RAM (`--version`, median) | 102.4 MB | 2.8 MB (37x less) |
-| Local CPU per one-shot (mean, `n=10`) | 351 ms (Node/JS) | <10 ms (Rust, >35x less) |
-| Peak RAM per one-shot (median) | 135.2 MB | 13.6 MB (10x less) |
-| One-shot (`copilot/gpt-5.6-luna`, reasoning off, `n=10`) | 1.11 s median (1.04 to 1.23 s) | 0.88 s median (0.83 to 1.48 s, -21%) |
-| Runtime and size | Node.js and npm packages | Single binary (3.5 MB) |
-| Hermetic isolation | 7 flags, settings next to auth | `--no-tools --no-session --no-config`, isolated `auth.json` |
+| Cold start (`--version`, median, `n=20`) | 158.8 ms | 8.4 ms (19x faster) |
+| Peak RAM (`--version`, median) | 102.3 MB | 2.8 MB (37x less) |
+| Local CPU per one-shot (mean, `n=10`) | 361 ms (Node/JS) | 5 ms (Rust, 72x less) |
+| Peak RAM per one-shot (median) | 134.8 MB | 13.7 MB (10x less) |
+| One-shot (`copilot/gpt-5.6-luna`, reasoning off, `n=10`) | 1.19 s median (1.14 to 1.25 s) | 1.07 s median (1.00 to 1.45 s, -11%) |
+| Runtime and size | Node.js and npm packages | Single binary (3.6 MB) |
+| Hermetic isolation | 8 flags, settings next to auth | `--pipe` (`--no-tools --no-session --no-config`), isolated `auth.json` |
 | Agent tools | `bash`, `read`, `write`, `edit`, extensions, skills | `bash` (stateless, spill-to-file) + `view_image`, meter |
 | Interactive UI | Full TUI and extension ecosystem | Inline terminal UI with native scrollback |
 
@@ -119,7 +131,7 @@ PYTHONPATH=evals harbor run -d terminal-bench@2.0 \
   --ak reasoning_effort=medium
 ```
 
-`mu` trades breadth for speed and isolation. It starts faster, uses less disk space, and isolates runs for shell pipelines and host apps like Dimmela and Takku. `pi` covers more ground for interactive coding with extensions, skills, and more built-in providers.
+`mu` trades breadth for speed, reliability, and isolation. It starts fast, uses minimal memory, and stays predictable inside shell pipelines and host apps like Dimmela and Takku. For long interactive coding sessions, extensions, and rich editing tools, use `pi` or a dedicated coding agent.
 
 ## Documentation
 

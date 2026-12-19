@@ -64,8 +64,10 @@ All paths respect `XDG_CONFIG_HOME` and `XDG_DATA_HOME` with standard macOS/Linu
   - `@path`: attach existing file contents inline as `<file path="...">...</file>`.
 
 ### One-Shot & Hermetic CLI
-- Hermetic flags: `--no-tools --no-session --no-config` (requires `--model`). Writes nothing to disk, ignores `config.toml` and `AGENTS.md`.
-- Streams: `stdout` receives only streamed model text (or JSONL events with `--jsonl`); tool traces and single-line errors go to `stderr`.
+- Hermetic flags: `--pipe` (shorthand for `--no-tools --no-session --no-config`; requires `--model`). Writes nothing to disk, ignores `config.toml` and `AGENTS.md`, disables `@file` expansion.
+- Structured output: `--json-schema <JSON|FILE|@FILE>` enforces JSON Schema output on both Chat Completions (`response_format`) and OpenAI Responses (`text.format`).
+- Reliability controls: `--timeout <SECS>` (default `120`, connect timeout `15s`), `--retries <N>` (default `2`, `0` disables; exponential backoff on `408`/`429`/`5xx`/`529` and pre-stream network errors), `--max-turns <N>` (bounds agent tool loops). Also configurable in `config.toml` as `request_timeout_secs`, `max_retries`, `max_turns`.
+- Streams: `stdout` receives only streamed model text (or JSONL events with `--jsonl`, including `cached_tokens` in `meter`); tool traces and single-line errors go to `stderr`.
 - System prompt flags: `--system-prompt <TEXT|@FILE>` (replaces default), `--append-system-prompt <TEXT|@FILE>` (repeatable, appends to base prompt).
 - Sessions: `-c/--continue` (latest non-empty for `cwd`), `-r/--resume` (interactive picker), `--session <ID|PATH>`.
 - Exit codes: `0` ok, `1` runtime/network/provider error, `2` CLI usage/config error, `3` auth error, `130` `Ctrl+C`.

@@ -28,6 +28,7 @@ pub struct MockResponse {
     pub status: u16,
     pub content_type: String,
     pub body: String,
+    pub delay_ms: u64,
 }
 
 impl MockResponse {
@@ -43,6 +44,7 @@ impl MockResponse {
             status: 200,
             content_type: "text/event-stream".to_string(),
             body,
+            delay_ms: 0,
         }
     }
 
@@ -51,7 +53,13 @@ impl MockResponse {
             status,
             content_type: "application/json".to_string(),
             body: value.to_string(),
+            delay_ms: 0,
         }
+    }
+
+    pub fn with_delay_ms(mut self, delay_ms: u64) -> Self {
+        self.delay_ms = delay_ms;
+        self
     }
 }
 
@@ -102,6 +110,10 @@ impl MockServer {
                         if let Some(req) = read_http_request(&mut socket).await {
                             let resp = handler(&req);
                             reqs.lock().unwrap().push(req);
+                            if resp.delay_ms > 0 {
+                                tokio::time::sleep(std::time::Duration::from_millis(resp.delay_ms))
+                                    .await;
+                            }
                             let status_text = match resp.status {
                                 200 => "OK",
                                 400 => "Bad Request",

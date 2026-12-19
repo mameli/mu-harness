@@ -3,8 +3,8 @@ mod tui;
 use clap::error::ErrorKind;
 use clap::{Parser, Subcommand};
 use mu_core::{
-    AgentOptions, AuthStore, Config, CoreError, EndpointConfig, Event, Message, ModelRef,
-    ReasoningLevel, Role, SandboxMode, SandboxPolicy, SandboxSession, SessionHandle,
+    AgentOptions, AuthStore, Config, CoreError, EndpointConfig, Event, JsonSchemaFormat, Message,
+    ModelRef, ReasoningLevel, Role, SandboxMode, SandboxPolicy, SandboxSession, SessionHandle,
     compact_conversation, list_models, login_codex_headless, login_codex_pkce, login_copilot,
     resolve_builtin_openrouter_endpoint, resolve_codex_endpoint, resolve_copilot_endpoint,
     resolve_model_fuzzy, run_agent_turn, run_bash, run_bash_with_sandbox,
@@ -59,9 +59,29 @@ struct Cli {
     #[arg(long = "no-config")]
     no_config: bool,
 
+    /// Hermetic pipe shorthand (equivalent to --no-tools --no-session --no-config)
+    #[arg(long = "pipe")]
+    pipe: bool,
+
     /// Emit structured JSONL events to stdout
     #[arg(long = "jsonl")]
     jsonl: bool,
+
+    /// Enforce structured JSON output matching a JSON Schema (inline JSON, file path, or @file)
+    #[arg(long = "json-schema")]
+    json_schema: Option<String>,
+
+    /// HTTP request and stream idle timeout in seconds (default: 120)
+    #[arg(long = "timeout")]
+    timeout: Option<u64>,
+
+    /// Max retries on transient HTTP/network errors (default: 2, 0 disables)
+    #[arg(long = "retries")]
+    retries: Option<u32>,
+
+    /// Maximum model turns per prompt before stopping (must be >= 1)
+    #[arg(long = "max-turns")]
+    max_turns: Option<u32>,
 
     /// Override default bash tool timeout in seconds
     #[arg(long = "bash-timeout")]
@@ -229,7 +249,13 @@ async fn resolve_endpoint_for_model(
     }
 }
 
-async fn run(cli: Cli) -> Result<(), CoreError> {
+async fn run(mut cli: Cli) -> Result<(), CoreError> {
+    if cli.pipe {
+        cli.no_tools = true;
+        cli.no_session = true;
+        cli.no_config = true;
+    }
+
     if let Some(cmd) = cli.command {
         return run_subcommand(cmd, cli.no_config).await;
     }
@@ -280,6 +306,22 @@ async fn run(cli: Cli) -> Result<(), CoreError> {
         .or(model_suffix_reasoning)
         .or(config.default_reasoning);
     let bash_timeout_secs = cli.bash_timeout.unwrap_or_else(|| config.bash_timeout_secs());
+    let request_timeout_secs = cli
+        .timeout
+        .unwrap_or_else(|| config.request_timeout_secs());
+    if request_timeout_secs == 0 {
+        return Err(CoreError::Usage(
+            "--timeout must be at least 1 second".to_string(),
+        ));
+    }
+    let max_retries = cli.retries.unwrap_or_else(|| config.max_retries());
+    let max_turns = cli.max_turns.or(config.max_turns);
+    if max_turns == Some(0) {
+        return Err(CoreError::Usage(
+            "--max-turns must be at least 1".to_string(),
+        ));
+    }
+    let json_schema = resolve_json_schema(cli.json_schema.as_deref())?;
     let cwd = std::env::current_dir()?;
 
     let sandbox_mode_override = cli
@@ -354,6 +396,10 @@ async fn run(cli: Cli) -> Result<(), CoreError> {
         no_tools: cli.no_tools,
         no_config: cli.no_config,
         bash_timeout_secs,
+        request_timeout_secs,
+        max_retries,
+        max_turns,
+        json_schema,
         sandbox,
     };
 
@@ -910,14 +956,20 @@ async fn run_single_turn(
                     Event::Meter {
                         input_tokens,
                         output_tokens,
+                        cached_tokens,
                         turn,
                         elapsed_ms,
-                        ..
                     } if show_agent_stderr => {
                         let s = elapsed_ms as f64 / 1000.0;
-                        eprintln!(
-                            "[tokens: {input_tokens}in/{output_tokens}out | turn: {turn} | elapsed: {s:.1}s]"
-                        );
+                        if cached_tokens > 0 {
+                            eprintln!(
+                                "[tokens: {input_tokens}in ({cached_tokens} cached)/{output_tokens}out | turn: {turn} | elapsed: {s:.1}s]"
+                            );
+                        } else {
+                            eprintln!(
+                                "[tokens: {input_tokens}in/{output_tokens}out | turn: {turn} | elapsed: {s:.1}s]"
+                            );
+                        }
                     }
                     _ => {}
                 }
@@ -1202,6 +1254,26 @@ async fn run_subcommand(cmd: Commands, no_config: bool) -> Result<(), CoreError>
             Ok(())
         }
     }
+}
+
+fn resolve_json_schema(raw: Option<&str>) -> Result<Option<JsonSchemaFormat>, CoreError> {
+    let Some(s) = raw else {
+        return Ok(None);
+    };
+    let trimmed = s.trim();
+    let content = if let Some(path) = trimmed.strip_prefix('@') {
+        std::fs::read_to_string(path)
+            .map_err(|e| CoreError::Usage(format!("failed to read json schema '{path}': {e}")))?
+    } else if !trimmed.starts_with('{') && Path::new(trimmed).is_file() {
+        std::fs::read_to_string(trimmed).map_err(|e| {
+            CoreError::Usage(format!("failed to read json schema '{trimmed}': {e}"))
+        })?
+    } else {
+        trimmed.to_string()
+    };
+    let value: serde_json::Value = serde_json::from_str(&content)
+        .map_err(|e| CoreError::Usage(format!("invalid --json-schema JSON: {e}")))?;
+    Ok(Some(JsonSchemaFormat::from_json_value(value)?))
 }
 
 fn resolve_system_prompt(raw: Option<&str>) -> Result<Option<String>, CoreError> {

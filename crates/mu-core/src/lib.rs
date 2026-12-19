@@ -16,7 +16,10 @@ pub mod types;
 
 pub use agent::{AgentOptions, build_system_prompt, compact_conversation, run_agent_turn};
 pub use auth::{AuthEntry, AuthStore, ProviderAuthStatus, now_unix_secs};
-pub use config::{Config, CustomProviderConfig, DEFAULT_BASH_TIMEOUT_SECS, TuiConfig};
+pub use config::{
+    Config, CustomProviderConfig, DEFAULT_BASH_TIMEOUT_SECS, DEFAULT_MAX_RETRIES,
+    DEFAULT_REQUEST_TIMEOUT_SECS, TuiConfig,
+};
 pub use error::CoreError;
 pub use events::Event;
 pub use models::{ModelInfo, list_models, resolve_model_fuzzy};
@@ -30,5 +33,6 @@ pub use shell::{
 };
 pub use image::{LoadedImage, MAX_IMAGE_BYTES, load_image_for_model, view_image_tool_definition};
 pub use types::{
-    ImageAttachment, Message, ModelRef, ReasoningLevel, Role, ToolCallData, ToolDefinition, Usage,
+    ImageAttachment, JsonSchemaFormat, Message, ModelRef, ReasoningLevel, Role, ToolCallData,
+    ToolDefinition, Usage,
 };

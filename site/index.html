@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
-  <title>mu, a fast terminal agent in Rust</title>
-  <meta name="description" content="A 3.5 MB native Rust terminal agent with <10 ms cold start, sandboxed bash + view_image tools, isolated OAuth credentials, and hermetic CLI flags.">
+  <title>mu, curl for LLMs and a hermetic micro-agent in Rust</title>
+  <meta name="description" content="A 3.6 MB native Rust LLM runner and hermetic micro-agent with <10 ms cold start, --pipe mode, JSON Schema output, retries, timeouts, and isolated OAuth credentials.">
   <link rel="icon" href="logo.svg" type="image/svg+xml">
   <link rel="preload" href="fonts/EBGaramond-Regular.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="style.css">
@@ -20,7 +20,7 @@
           <path fill="currentColor" d="M165.29 165.29 H282.65 V400 H517.36 V165.29 H634.72 V517.36 H282.65 V634.72 H165.29 Z"/>
         </svg>
         <span>mu</span>
-        <span class="brand-version">v0.1.5</span>
+        <span class="brand-version">v0.1.6</span>
       </a>
 
       <nav class="site-nav" aria-label="Primary">
@@ -36,10 +36,11 @@
   <main id="main" class="page">
     <section class="hero">
       <div class="hero-copy">
-        <h1>A fast terminal agent in Rust.</h1>
+        <h1><code>curl</code> for LLMs, plus a hermetic micro-agent.</h1>
         <p class="hero-lead">
-          <code>mu</code> is a single 3.5 MB Rust binary that starts in under 10 ms.
-          It runs with two minimal tools (<code>bash</code> and <code>view_image</code>) and hermetic CLI flags, so you can use it in an interactive terminal or inside a shell pipe.
+          <code>mu</code> is a single 3.6 MB Rust binary that starts in under 10 ms.
+          It is built for shell pipelines, structured JSON extraction, and local host apps, with a minimal <code>bash</code> + <code>view_image</code> loop ready for quick tasks.
+          It is intentionally not meant for long interactive coding sessions.
         </p>
         <div class="hero-actions">
           <a class="button-primary" href="docs.html">Read the guide</a>
@@ -49,8 +50,8 @@
 
       <div class="name-note" aria-label="Meaning of the name mu">
         <p>
-          <strong>Why mu (μ).</strong> The twelfth letter of the Greek alphabet is the SI prefix for micro, 10<sup>−6</sup>.
-          It describes a small binary, short startup time, and a minimal tool surface, and pairs with <a href="https://pi.dev/">Pi</a>, which inspired its hermetic CLI flags.
+          <strong>Why mu (μ) — and what it is not.</strong> The twelfth letter of the Greek alphabet is the SI prefix for micro, 10<sup>−6</sup>.
+          <code>mu</code> optimizes for fast, reliable, isolated runs in scripts and apps rather than all-day coding. For long coding sessions, multi-file refactors, or plugin ecosystems, use <a href="https://pi.dev/">Pi</a>, Claude Code, or Codex.
         </p>
       </div>
 
@@ -65,45 +66,49 @@
 <span class="t-comment"># Sign in with an existing subscription or API key</span>
 <span class="t-prompt">$ </span>mu auth login copilot
 
-<span class="t-comment"># Start an interactive session</span>
-<span class="t-prompt">$ </span>mu "Summarize @README.md"
+<span class="t-comment"># Hermetic one-shot pipe with zero disk writes</span>
+<span class="t-prompt">$ </span>cat transcript.txt | mu --pipe -p "Clean up punctuation" \
+    --model copilot/gpt-5.6-luna:off
 
-<span class="t-comment"># Run a hermetic one-shot pipe with no disk writes</span>
-<span class="t-prompt">$ </span>cat transcript.txt | mu -p "Clean up punctuation" \
-    --no-tools --no-session --no-config --model copilot/gpt-5.6-luna:off</code></pre>
+<span class="t-comment"># Structured JSON extraction with timeout and retries</span>
+<span class="t-prompt">$ </span>cat notes.txt | mu --pipe -p "Extract action items" \
+    --model openrouter/openai/gpt-4.1-mini --json-schema @schema.json --timeout 30
+
+<span class="t-comment"># Quick bounded agent check when you need a shell</span>
+<span class="t-prompt">$ </span>mu -p "Check why the service failed" --max-turns 5</code></pre>
       </div>
     </section>
 
     <section class="section">
       <h2>What mu includes</h2>
       <p>
-        <code>mu</code> leaves out plugins, MCP clients, and full-screen TUIs. It ships a small set of terminal tools and stops there.
+        <code>mu</code> leaves out file-editing suites, plugins, MCP clients, and full-screen TUIs. It focuses on being dependable in pipelines and keeping a minimal fallback agent on hand.
       </p>
 
       <div class="spec-grid">
         <div class="spec-item">
           <h3>Native Rust binary</h3>
-          <p>Compiles to one 3.5 MB executable with no Node or Python runtime. Starts in under 10 ms on Apple Silicon and headless Linux.</p>
-        </div>
-        <div class="spec-item">
-          <h3>Two minimal tools</h3>
-          <p>The model works through stateless <code>bash</code> (with optional native OS sandboxing via <code>sandbox-exec</code> on macOS or <code>bwrap</code> on Linux, plus inline truncation and <code>0600</code> spill files) and <code>view_image</code> for local PNG, JPEG, GIF, and WEBP inspection. Thinking models also get turn-scoped <code>reasoning_content</code> pass-through without bloating saved sessions.</p>
+          <p>Compiles to one 3.6 MB executable with no Node or Python runtime. Starts in under 10 ms on Apple Silicon and headless Linux.</p>
         </div>
         <div class="spec-item">
           <h3>Hermetic pipe mode</h3>
-          <p>Pass <code>--no-tools --no-session --no-config</code> to write nothing to disk. The model response goes to <code>stdout</code> and logs or errors go to <code>stderr</code>.</p>
+          <p>Pass <code>--pipe</code> (shorthand for <code>--no-tools --no-session --no-config</code>) to write nothing to disk. Model text goes to <code>stdout</code>; traces and single-line errors go to <code>stderr</code>.</p>
+        </div>
+        <div class="spec-item">
+          <h3>Built for automation</h3>
+          <p>Enforces connect and stream-idle timeouts (<code>--timeout</code>), retries transient <code>429</code>/<code>5xx</code> errors with exponential backoff (<code>--retries</code>), supports structured <code>--json-schema</code> output, tracks <code>cached_tokens</code>, and bounds agent runs with <code>--max-turns</code>.</p>
         </div>
         <div class="spec-item">
           <h3>Isolated credentials</h3>
           <p>OAuth tokens for OpenAI Codex and GitHub Copilot, including Enterprise, live in <code>~/.config/mu-harness/auth.json</code> with <code>0600</code> permissions. OAuth providers never fall back to environment API keys.</p>
         </div>
         <div class="spec-item">
-          <h3>Inline terminal UI</h3>
-          <p>Keeps your terminal scrollback intact. Includes <code>/model</code>, <code>/resume</code>, <code>/compact</code>, <code>/copy</code>, <code>Shift+Tab</code> reasoning cycling, <code>Ctrl+G</code> in <code>$EDITOR</code>, and persistent prompt history.</p>
+          <h3>Minimal fallback agent</h3>
+          <p>When tools are enabled, the model gets stateless <code>bash</code> (with optional native OS sandboxing via <code>sandbox-exec</code> or <code>bwrap</code>, plus inline truncation and <code>0600</code> spill files) and <code>view_image</code>, with turn-scoped <code>reasoning_content</code> pass-through.</p>
         </div>
         <div class="spec-item">
-          <h3>Append-only JSONL sessions</h3>
-          <p>Stores each conversation as JSONL tagged with its working directory. Resume with <code>--continue</code> or <code>--resume</code>, or run <code>/compact</code> to summarize long threads without deleting past turns.</p>
+          <h3>Light inline UI &amp; JSONL sessions</h3>
+          <p>Keeps native scrollback for quick interactive checks, with append-only JSONL sessions, <code>--continue</code>, <code>--resume</code>, and explicit <code>/compact</code> — intentionally frozen in scope so the core stays small.</p>
         </div>
       </div>
     </section>
@@ -116,49 +121,49 @@
 
       <div tabindex="0" role="region" aria-labelledby="bench-caption" class="table-wrapper">
         <table>
-          <caption id="bench-caption">Interleaved comparison between pi 1.10.0 and mu 0.1.5</caption>
+          <caption id="bench-caption">Interleaved comparison between pi 1.10.0 and mu 0.1.6</caption>
           <thead>
             <tr>
               <th scope="col">Metric</th>
               <th scope="col">pi 1.10.0</th>
-              <th scope="col">mu 0.1.5</th>
+              <th scope="col">mu 0.1.6</th>
             </tr>
           </thead>
           <tbody>
             <tr>
               <th scope="row">Cold start (<code>--version</code>, median)</th>
-              <td data-label="pi 1.10.0">157.4 ms</td>
-              <td data-label="mu 0.1.5"><strong>7.8 ms</strong> (20x faster)</td>
+              <td data-label="pi 1.10.0">158.8 ms</td>
+              <td data-label="mu 0.1.6"><strong>8.4 ms</strong> (19x faster)</td>
             </tr>
             <tr>
               <th scope="row">Peak RAM (<code>--version</code>, median)</th>
-              <td data-label="pi 1.10.0">102.4 MB</td>
-              <td data-label="mu 0.1.5"><strong>2.8 MB</strong> (37x less)</td>
+              <td data-label="pi 1.10.0">102.3 MB</td>
+              <td data-label="mu 0.1.6"><strong>2.8 MB</strong> (37x less)</td>
             </tr>
             <tr>
               <th scope="row">Local CPU per one-shot (mean)</th>
-              <td data-label="pi 1.10.0">351 ms (Node/JS)</td>
-              <td data-label="mu 0.1.5"><strong>&lt;10 ms</strong> (Rust, &gt;35x less)</td>
+              <td data-label="pi 1.10.0">361 ms (Node/JS)</td>
+              <td data-label="mu 0.1.6"><strong>5 ms</strong> (Rust, 72x less)</td>
             </tr>
             <tr>
               <th scope="row">Peak RAM per one-shot (median)</th>
-              <td data-label="pi 1.10.0">135.2 MB</td>
-              <td data-label="mu 0.1.5"><strong>13.6 MB</strong> (10x less)</td>
+              <td data-label="pi 1.10.0">134.8 MB</td>
+              <td data-label="mu 0.1.6"><strong>13.7 MB</strong> (10x less)</td>
             </tr>
             <tr>
               <th scope="row">One-shot (<code>copilot/gpt-5.6-luna</code>, reasoning off)</th>
-              <td data-label="pi 1.10.0">1.11 s median (1.04 to 1.23 s)</td>
-              <td data-label="mu 0.1.5"><strong>0.88 s median</strong> (0.83 to 1.48 s, -21%)</td>
+              <td data-label="pi 1.10.0">1.19 s median (1.14 to 1.25 s)</td>
+              <td data-label="mu 0.1.6"><strong>1.07 s median</strong> (1.00 to 1.45 s, -11%)</td>
             </tr>
             <tr>
               <th scope="row">Runtime and size</th>
               <td data-label="pi 1.10.0">Node.js and npm packages</td>
-              <td data-label="mu 0.1.5">Single binary (3.5 MB)</td>
+              <td data-label="mu 0.1.6">Single binary (3.6 MB)</td>
             </tr>
             <tr>
               <th scope="row">Hermetic isolation</th>
-              <td data-label="pi 1.10.0">7 flags</td>
-              <td data-label="mu 0.1.5"><code>--no-tools --no-session --no-config</code></td>
+              <td data-label="pi 1.10.0">8 flags</td>
+              <td data-label="mu 0.1.6"><code>--pipe</code> (<code>--no-tools --no-session --no-config</code>)</td>
             </tr>
           </tbody>
         </table>

@@ -7,6 +7,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 pub const DEFAULT_BASH_TIMEOUT_SECS: u64 = 60;
+pub const DEFAULT_REQUEST_TIMEOUT_SECS: u64 = 120;
+pub const DEFAULT_MAX_RETRIES: u32 = 2;
 
 fn default_wire() -> WireKind {
     WireKind::OpenaiChatCompletions
@@ -104,6 +106,12 @@ pub struct Config {
     pub default_reasoning: Option<ReasoningLevel>,
     #[serde(default)]
     pub bash_timeout_secs: Option<u64>,
+    #[serde(default)]
+    pub request_timeout_secs: Option<u64>,
+    #[serde(default)]
+    pub max_retries: Option<u32>,
+    #[serde(default)]
+    pub max_turns: Option<u32>,
     #[serde(default, skip_serializing_if = "SandboxConfig::is_default")]
     pub sandbox: SandboxConfig,
     #[serde(default, skip_serializing_if = "TuiConfig::is_default")]
@@ -130,6 +138,15 @@ impl Config {
 
     pub fn bash_timeout_secs(&self) -> u64 {
         self.bash_timeout_secs.unwrap_or(DEFAULT_BASH_TIMEOUT_SECS)
+    }
+
+    pub fn request_timeout_secs(&self) -> u64 {
+        self.request_timeout_secs
+            .unwrap_or(DEFAULT_REQUEST_TIMEOUT_SECS)
+    }
+
+    pub fn max_retries(&self) -> u32 {
+        self.max_retries.unwrap_or(DEFAULT_MAX_RETRIES)
     }
 
     /// Resolve a model alias from `[aliases]` if present.

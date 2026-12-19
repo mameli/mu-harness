@@ -3,8 +3,11 @@ pub mod responses;
 
 use crate::error::CoreError;
 use crate::events::Event;
-use crate::types::{Message, ReasoningLevel, ToolCallData, ToolDefinition, Usage};
+use crate::types::{
+    JsonSchemaFormat, Message, ReasoningLevel, ToolCallData, ToolDefinition, Usage,
+};
 use serde::{Deserialize, Serialize};
+use std::time::Duration;
 use tokio::sync::mpsc;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -30,6 +33,9 @@ pub struct CompletionRequest<'a> {
     pub messages: &'a [Message],
     pub tools: &'a [ToolDefinition],
     pub reasoning: Option<ReasoningLevel>,
+    pub json_schema: Option<&'a JsonSchemaFormat>,
+    pub request_timeout: Duration,
+    pub max_retries: u32,
 }
 
 #[derive(Debug, Clone)]
@@ -41,18 +47,91 @@ pub struct TurnOutput {
     pub usage: Usage,
 }
 
+pub(crate) struct AttemptError {
+    pub error: CoreError,
+    pub retryable: bool,
+    pub retry_after: Option<Duration>,
+}
+
+impl AttemptError {
+    pub(crate) fn fatal(error: CoreError) -> Self {
+        Self {
+            error,
+            retryable: false,
+            retry_after: None,
+        }
+    }
+
+    pub(crate) fn retryable(error: CoreError, retry_after: Option<Duration>) -> Self {
+        Self {
+            error,
+            retryable: true,
+            retry_after,
+        }
+    }
+}
+
+pub(crate) fn is_retryable_status(status: u16) -> bool {
+    matches!(status, 408 | 429 | 500 | 502 | 503 | 504 | 529)
+}
+
+pub(crate) fn parse_retry_after(headers: &reqwest::header::HeaderMap) -> Option<Duration> {
+    let raw = headers.get("retry-after")?.to_str().ok()?.trim();
+    let secs = raw.parse::<u64>().ok()?;
+    Some(Duration::from_secs(secs.min(60)))
+}
+
+fn retry_backoff(attempt: u32, retry_after: Option<Duration>) -> Duration {
+    let base_ms: u64 = std::env::var("MU_RETRY_BASE_MS")
+        .ok()
+        .and_then(|s| s.parse::<u64>().ok())
+        .unwrap_or(500);
+    if let Some(ra) = retry_after {
+        // Respect Retry-After unless test override MU_RETRY_BASE_MS is explicitly tiny
+        if base_ms == 0 {
+            return Duration::from_millis(0);
+        }
+        return ra;
+    }
+    let exp = base_ms.saturating_mul(1u64 << attempt.min(5)).min(16_000);
+    let jitter = if exp == 0 {
+        0
+    } else {
+        let mut buf = [0u8; 2];
+        let _ = getrandom::getrandom(&mut buf);
+        let rand_val = u16::from_le_bytes(buf) as u64;
+        rand_val % (exp / 4 + 1)
+    };
+    Duration::from_millis(exp.saturating_add(jitter))
+}
+
 pub async fn stream_completion(
     client: &reqwest::Client,
     endpoint: &EndpointConfig,
     request: &CompletionRequest<'_>,
     events: &mpsc::UnboundedSender<Event>,
 ) -> Result<TurnOutput, CoreError> {
-    match endpoint.wire {
-        WireKind::OpenaiChatCompletions => {
-            chat_completions::stream_chat_completions(client, endpoint, request, events).await
-        }
-        WireKind::OpenaiResponses => {
-            responses::stream_responses(client, endpoint, request, events).await
+    let mut attempt: u32 = 0;
+    loop {
+        let res = match endpoint.wire {
+            WireKind::OpenaiChatCompletions => {
+                chat_completions::stream_chat_completions(client, endpoint, request, events).await
+            }
+            WireKind::OpenaiResponses => {
+                responses::stream_responses(client, endpoint, request, events).await
+            }
+        };
+
+        match res {
+            Ok(out) => return Ok(out),
+            Err(err) if err.retryable && attempt < request.max_retries => {
+                let delay = retry_backoff(attempt, err.retry_after);
+                if !delay.is_zero() {
+                    tokio::time::sleep(delay).await;
+                }
+                attempt += 1;
+            }
+            Err(err) => return Err(err.error),
         }
     }
 }

@@ -1,6 +1,10 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+fn is_zero(v: &u64) -> bool {
+    *v == 0
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Event {
@@ -26,6 +30,8 @@ pub enum Event {
     Meter {
         input_tokens: u64,
         output_tokens: u64,
+        #[serde(default, skip_serializing_if = "is_zero")]
+        cached_tokens: u64,
         turn: u32,
         elapsed_ms: u64,
     },

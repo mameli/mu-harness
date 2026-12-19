@@ -202,8 +202,54 @@ pub struct ToolDefinition {
     pub parameters: Value,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct JsonSchemaFormat {
+    pub name: String,
+    pub schema: Value,
+    #[serde(default = "default_strict")]
+    pub strict: bool,
+}
+
+fn default_strict() -> bool {
+    true
+}
+
+impl JsonSchemaFormat {
+    /// Parse either a raw JSON Schema object or a wrapper object `{ name, schema, strict? }`.
+    pub fn from_json_value(val: Value) -> Result<Self, CoreError> {
+        let Some(obj) = val.as_object() else {
+            return Err(CoreError::Usage(
+                "json schema must be a JSON object".to_string(),
+            ));
+        };
+        if let (Some(name), Some(schema)) = (
+            obj.get("name").and_then(Value::as_str),
+            obj.get("schema").filter(|v| v.is_object()),
+        ) && !name.trim().is_empty()
+        {
+            let strict = obj.get("strict").and_then(Value::as_bool).unwrap_or(true);
+            return Ok(Self {
+                name: name.trim().to_string(),
+                schema: schema.clone(),
+                strict,
+            });
+        }
+        Ok(Self {
+            name: "response".to_string(),
+            schema: val,
+            strict: true,
+        })
+    }
+}
+
+fn is_zero(v: &u64) -> bool {
+    *v == 0
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Usage {
     pub input_tokens: u64,
     pub output_tokens: u64,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub cached_tokens: u64,
 }
