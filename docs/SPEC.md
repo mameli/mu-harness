@@ -94,6 +94,8 @@ mu models [--provider <name>] [--json]
 | `--session <ID\|PATH>` | Resumes or creates a specific JSONL session file (ignored with `--no-session`). |
 | `--jsonl` | Emits one JSON-serialized `Event` per line to `stdout` instead of rendered text. |
 | `--bash-timeout <SECS>` | Overrides the default `bash` tool timeout (default: `60`). |
+| `--sandbox <MODE>` | Sandbox mode for `bash` execution: `read-only`, `workspace` (default), or `unrestricted`. |
+| `--network` / `--no-network` | Enables or disables network access inside `workspace` sandbox mode (overrides `config.toml`). |
 
 ### 3.3 Streams and Exit Codes
 
@@ -209,6 +211,12 @@ default_model = "codex/gpt-5.4-mini"
 default_reasoning = "off"
 bash_timeout_secs = 60
 
+[sandbox]
+mode = "workspace"
+network = false
+writable_paths = []
+# max_output_bytes = 1048576
+
 [providers.ollama]
 base_url = "http://127.0.0.1:11434/v1"
 wire = "openai-chat-completions"
@@ -250,10 +258,11 @@ Schema:
 ```
 
 Execution rules:
-- Stateless `bash -c <command>` in the process's current working directory.
+- Stateless `bash -c <command>` in the process's current working directory, wrapped by the native OS sandbox (`sandbox-exec` on macOS, `bwrap` on Linux) unless `--sandbox unrestricted` is set.
+- In `workspace` (default) and `read-only` modes, the child environment is built from a safe allowlist, `HOME` and `TMPDIR` point to a private `0700` directory, and personal `$HOME` is blocked.
 - Captures combined or clearly labeled `stdout` and `stderr`, plus exit code and wall-clock duration.
 - Default timeout: `60s` (overridable via `--bash-timeout` or per-call `timeout_secs`). On timeout, kills the process group and returns a timeout tool result to the model.
-- Output truncation: if output exceeds `32 KB`, keeps a head + tail preview (~16 KB total) and spills the full output to a temp file (e.g. `/tmp/mu-out-<id>.log`), returning the path in the tool result so the model can inspect specific slices with `sed`/`grep`.
+- Output truncation: if output exceeds `32 KB`, keeps a head + tail preview (~16 KB total) and spills the full output to a `0600` temp file (inside the private `0700` temp dir when sandboxed), returning the path in the tool result so the model can inspect specific slices with `sed`/`grep`. Optional `[sandbox].max_output_bytes` caps total captured bytes per command.
 
 ### 7.3 Per-Turn Meter
 

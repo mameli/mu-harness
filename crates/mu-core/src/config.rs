@@ -1,6 +1,7 @@
 use crate::error::CoreError;
 use crate::paths;
 use crate::provider::{EndpointConfig, WireKind};
+use crate::sandbox::SandboxConfig;
 use crate::types::ReasoningLevel;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -103,6 +104,8 @@ pub struct Config {
     pub default_reasoning: Option<ReasoningLevel>,
     #[serde(default)]
     pub bash_timeout_secs: Option<u64>,
+    #[serde(default, skip_serializing_if = "SandboxConfig::is_default")]
+    pub sandbox: SandboxConfig,
     #[serde(default, skip_serializing_if = "TuiConfig::is_default")]
     pub tui: TuiConfig,
     #[serde(default)]

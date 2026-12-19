@@ -13,8 +13,8 @@ All paths respect `XDG_CONFIG_HOME` and `XDG_DATA_HOME` with standard macOS/Linu
 
 - Config: `~/.config/mu-harness/config.toml`
 - Isolated auth (permissions `0600`): `~/.config/mu-harness/auth.json`
-- Sessions (append-only JSONL): `~/.local/share/mu-harness/sessions/<id>.jsonl`
-- Persistent prompt history (max 200 entries): `~/.local/share/mu-harness/history.jsonl`
+- Sessions (append-only JSONL, permissions `0600`): `~/.local/share/mu-harness/sessions/<id>.jsonl`
+- Persistent prompt history (max 200 entries, permissions `0600`): `~/.local/share/mu-harness/history.jsonl`
 
 ## How `mu` Works
 
@@ -34,6 +34,24 @@ All paths respect `XDG_CONFIG_HOME` and `XDG_DATA_HOME` with standard macOS/Linu
 - Format: `<provider>/<model>`, a configured alias from `[aliases]`, or a fuzzy query (e.g. `-m sonnet-5.5`).
 - Optional `:off|low|medium|high` suffix on `--model` or `/model` (non-reasoning suffixes like `:free` are left untouched).
 - Precedence for reasoning: `--reasoning` CLI flag > `:level` suffix > `default_reasoning` in `config.toml`.
+
+### Sandboxing
+- Native OS sandboxing confines `bash` tool calls and interactive `!cmd`/`!!cmd` escapes without containers, daemons, or approval prompts (`sandbox-exec` on macOS, `bwrap` on Linux).
+- Modes (`--sandbox <mode>`):
+  - `workspace` (default): read/write inside `cwd` and a private `0700` `$TMPDIR`, personal `$HOME` blocked, network disabled unless `--network` or `network = true`.
+  - `read-only`: read `cwd`, write only to private `$TMPDIR`, network always disabled.
+  - `unrestricted`: direct `bash -c` with zero sandbox wrapper overhead.
+- Fail-closed: if the native backend is missing when tools are enabled and mode is not `unrestricted`, `mu` exits with code `2` instead of silently falling back.
+- Additional protections in `workspace`/`read-only`: allowlisted child environment (no API key leaks), canonicalized read-policy checks on `@file` attachments, `AGENTS.md`, and local `./skills`, `0600` spill files inside the `0700` temp dir.
+- `--no-tools` skips sandbox initialization completely.
+- Persistent defaults in `config.toml`:
+  ```toml
+  [sandbox]
+  mode = "workspace"          # read-only | workspace | unrestricted
+  network = false             # overridden by --network / --no-network
+  writable_paths = []         # extra writable directories (supports ~/)
+  # max_output_bytes = 1048576
+  ```
 
 ### Interactive TUI
 - Inline composer that preserves native terminal scrollback (no fullscreen alt-screen).
@@ -70,7 +88,7 @@ accent = "green"                                # green, cyan, blue, magenta, ye
 prompt_symbol = "›"                             # Prompt prefix character(s), e.g. ">", "❯", "μ"
 placeholder = "Ask anything, @file, !cmd, /help…"  # Set "" to hide placeholder
 borders = true                                  # Top and bottom ─ rules around the composer
-show_header = true                              # Compact 1-line banner: μ mu <ver>  ~/dir (branch) · bash
+show_header = true                              # Compact 1-line banner: μ mu <ver>  ~/dir (branch) · bash (workspace)
 show_git_branch = true                          # Show (branch) in the header
 show_spinner = true                             # Show inline spinner while waiting for first token
 completions = true                              # Enable / and @ inline Tab completion menu

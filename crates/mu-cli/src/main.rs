@@ -4,17 +4,22 @@ use clap::error::ErrorKind;
 use clap::{Parser, Subcommand};
 use mu_core::{
     AgentOptions, AuthStore, Config, CoreError, EndpointConfig, Event, Message, ModelRef,
-    ReasoningLevel, Role, SessionHandle, compact_conversation, list_models, login_codex_headless,
-    login_codex_pkce, login_copilot, resolve_builtin_openrouter_endpoint, resolve_codex_endpoint,
-    resolve_copilot_endpoint, resolve_model_fuzzy, run_agent_turn, run_bash,
+    ReasoningLevel, Role, SandboxMode, SandboxPolicy, SandboxSession, SessionHandle,
+    compact_conversation, list_models, login_codex_headless, login_codex_pkce, login_copilot,
+    resolve_builtin_openrouter_endpoint, resolve_codex_endpoint, resolve_copilot_endpoint,
+    resolve_model_fuzzy, run_agent_turn, run_bash, run_bash_with_sandbox,
 };
 use std::collections::HashSet;
 use std::io::{BufRead, IsTerminal, Read, Write};
 use std::path::Path;
 use std::process::{Command, ExitCode, Stdio};
 use std::str::FromStr;
+use std::sync::Arc;
 use std::time::Instant;
 use tokio::sync::mpsc;
+
+#[cfg(unix)]
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 
 #[derive(Debug, Parser)]
 #[command(name = "mu", version, about = "Fast minimal personal agent harness")]
@@ -61,6 +66,18 @@ struct Cli {
     /// Override default bash tool timeout in seconds
     #[arg(long = "bash-timeout")]
     bash_timeout: Option<u64>,
+
+    /// Sandbox mode for bash execution: read-only, workspace (default), unrestricted
+    #[arg(long = "sandbox")]
+    sandbox: Option<String>,
+
+    /// Allow network access in workspace sandbox mode
+    #[arg(long = "network", conflicts_with = "no_network")]
+    network: bool,
+
+    /// Deny network access in workspace sandbox mode (overrides config.toml)
+    #[arg(long = "no-network", conflicts_with = "network")]
+    no_network: bool,
 
     /// Resume the most recent session for the current working directory
     #[arg(short = 'c', long = "continue")]
@@ -265,6 +282,31 @@ async fn run(cli: Cli) -> Result<(), CoreError> {
     let bash_timeout_secs = cli.bash_timeout.unwrap_or_else(|| config.bash_timeout_secs());
     let cwd = std::env::current_dir()?;
 
+    let sandbox_mode_override = cli
+        .sandbox
+        .as_deref()
+        .map(SandboxMode::from_str)
+        .transpose()?;
+    let network_override = if cli.network {
+        Some(true)
+    } else if cli.no_network {
+        Some(false)
+    } else {
+        None
+    };
+
+    let sandbox = if cli.no_tools {
+        None
+    } else {
+        let policy = SandboxPolicy::from_config(
+            &config.sandbox,
+            &cwd,
+            sandbox_mode_override,
+            network_override,
+        )?;
+        Some(Arc::new(SandboxSession::new(policy)?))
+    };
+
     let system_prompt = resolve_system_prompt(cli.system_prompt.as_deref())?;
     let append_system_prompt = resolve_append_system_prompts(&cli.append_system_prompt)?;
     let endpoint = resolve_endpoint_for_model(&config, &auth, &model_ref).await?;
@@ -312,6 +354,7 @@ async fn run(cli: Cli) -> Result<(), CoreError> {
         no_tools: cli.no_tools,
         no_config: cli.no_config,
         bash_timeout_secs,
+        sandbox,
     };
 
     let positional_prompt = if cli.initial_prompt.is_empty() {
@@ -354,7 +397,7 @@ async fn run(cli: Cli) -> Result<(), CoreError> {
         let user_prompt = if opts.no_tools {
             raw_prompt
         } else {
-            expand_at_files(&raw_prompt, &opts.cwd)
+            expand_at_files(&raw_prompt, &opts.cwd, opts.sandbox.as_deref())
         };
         run_single_turn(
             &opts,
@@ -641,7 +684,10 @@ async fn handle_shell_escape(
         return Ok(true);
     }
 
-    let res = run_bash(cmd, &opts.cwd, opts.bash_timeout_secs).await;
+    let res = match opts.sandbox.as_deref() {
+        Some(sb) => run_bash_with_sandbox(cmd, &opts.cwd, opts.bash_timeout_secs, sb).await,
+        None => run_bash(cmd, &opts.cwd, opts.bash_timeout_secs).await,
+    };
     if tui_styled {
         tui::print_shell_escape(
             cmd,
@@ -692,6 +738,7 @@ async fn run_interactive_tui(
         reasoning: opts.reasoning,
         no_tools: opts.no_tools,
         no_config: opts.no_config,
+        sandbox_label: opts.sandbox.as_ref().map(|s| s.policy().label()),
         cwd: opts.cwd.clone(),
         tui: config.tui.clone(),
         input_tokens: 0,
@@ -770,7 +817,7 @@ async fn run_interactive_tui(
         let expanded = if opts.no_tools {
             active_prompt.clone()
         } else {
-            expand_at_files(&active_prompt, &opts.cwd)
+            expand_at_files(&active_prompt, &opts.cwd, opts.sandbox.as_deref())
         };
         let started = Instant::now();
 
@@ -908,7 +955,7 @@ async fn run_plain_repl(
         let expanded = if opts.no_tools {
             first.trim().to_string()
         } else {
-            expand_at_files(first.trim(), &opts.cwd)
+            expand_at_files(first.trim(), &opts.cwd, opts.sandbox.as_deref())
         };
         match run_single_turn(opts, session_handle, messages, expanded, jsonl, !opts.no_tools, None)
             .await
@@ -973,7 +1020,7 @@ async fn run_plain_repl(
         let expanded = if opts.no_tools {
             active_line
         } else {
-            expand_at_files(&active_line, &opts.cwd)
+            expand_at_files(&active_line, &opts.cwd, opts.sandbox.as_deref())
         };
         match run_single_turn(
             opts,
@@ -1191,7 +1238,8 @@ fn resolve_append_system_prompts(items: &[String]) -> Result<Option<String>, Cor
 
 /// Expand `@path` tokens pointing to existing regular files by appending `<file path="...">` blocks.
 /// Leaves non-existent `@tokens` (like `@username` or decorators) untouched.
-fn expand_at_files(prompt: &str, cwd: &Path) -> String {
+/// Enforces the active sandbox read policy so `@file` cannot read outside allowed paths.
+fn expand_at_files(prompt: &str, cwd: &Path, sandbox: Option<&SandboxSession>) -> String {
     let mut attached: Vec<(String, String)> = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
 
@@ -1207,17 +1255,28 @@ fn expand_at_files(prompt: &str, cwd: &Path) -> String {
             if cand.is_empty() || seen.contains(cand) {
                 continue;
             }
-            let path = if Path::new(cand).is_absolute() {
+            let path = if let Some(rest) = cand.strip_prefix("~/")
+                && let Ok(home) = std::env::var("HOME")
+            {
+                Path::new(&home).join(rest)
+            } else if Path::new(cand).is_absolute() {
                 Path::new(cand).to_path_buf()
             } else {
                 cwd.join(cand)
             };
-            if path.is_file()
-                && let Ok(content) = std::fs::read_to_string(&path)
-            {
-                seen.insert(cand.to_string());
-                attached.push((cand.to_string(), content));
-                break;
+            if path.is_file() {
+                if let Some(sb) = sandbox
+                    && !sb.is_path_readable(&path)
+                {
+                    seen.insert(cand.to_string());
+                    eprintln!("warning: @{cand} blocked by sandbox policy");
+                    break;
+                }
+                if let Ok(content) = std::fs::read_to_string(&path) {
+                    seen.insert(cand.to_string());
+                    attached.push((cand.to_string(), content));
+                    break;
+                }
             }
         }
     }
@@ -1304,20 +1363,31 @@ fn append_prompt_history(enabled: bool, entry: &str) {
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
-    if let Ok(line) = serde_json::to_string(entry)
-        && let Ok(mut f) = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&path)
-    {
-        let _ = writeln!(f, "{line}");
+    if let Ok(line) = serde_json::to_string(entry) {
+        let mut opts = std::fs::OpenOptions::new();
+        opts.create(true).append(true);
+        #[cfg(unix)]
+        opts.mode(0o600);
+        if let Ok(mut f) = opts.open(&path) {
+            #[cfg(unix)]
+            let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+            let _ = writeln!(f, "{line}");
+        }
     }
     // Trim history file if it grew significantly past MAX_HISTORY_ENTRIES
     if let Ok(raw) = std::fs::read_to_string(&path) {
         let lines: Vec<&str> = raw.lines().collect();
         if lines.len() > MAX_HISTORY_ENTRIES + 50 {
             let trimmed = lines[lines.len() - MAX_HISTORY_ENTRIES..].join("\n") + "\n";
-            let _ = std::fs::write(&path, trimmed);
+            let mut opts = std::fs::OpenOptions::new();
+            opts.create(true).write(true).truncate(true);
+            #[cfg(unix)]
+            opts.mode(0o600);
+            if let Ok(mut f) = opts.open(&path) {
+                #[cfg(unix)]
+                let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+                let _ = f.write_all(trimmed.as_bytes());
+            }
         }
     }
 }

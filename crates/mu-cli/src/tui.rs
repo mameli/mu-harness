@@ -15,6 +15,7 @@ pub struct StatusInfo {
     pub reasoning: Option<ReasoningLevel>,
     pub no_tools: bool,
     pub no_config: bool,
+    pub sandbox_label: Option<String>,
     pub cwd: PathBuf,
     pub tui: TuiConfig,
     pub input_tokens: u64,
@@ -58,7 +59,13 @@ fn accent_color(name: &str) -> Option<Color> {
 
 pub fn print_welcome_banner(status: &StatusInfo) {
     let mut out = io::stderr().lock();
-    let mode = if status.no_tools { "no-tools" } else { "bash" };
+    let mode = if status.no_tools {
+        "no-tools".to_string()
+    } else if let Some(ref sb) = status.sandbox_label {
+        format!("bash ({sb})")
+    } else {
+        "bash".to_string()
+    };
     let dir = format_short_cwd(&status.cwd);
     let branch_suffix = if status.tui.show_git_branch {
         detect_git_branch(&status.cwd)
@@ -226,6 +233,9 @@ pub fn discover_skills(cwd: &Path) -> Vec<(String, PathBuf)> {
         dirs.push(home_path.join(".claude").join("skills"));
     }
     for dir in dirs {
+        let Ok(canon_dir) = std::fs::canonicalize(&dir) else {
+            continue;
+        };
         let Ok(entries) = std::fs::read_dir(&dir) else {
             continue;
         };
@@ -235,8 +245,11 @@ pub fn discover_skills(cwd: &Path) -> Vec<(String, PathBuf)> {
                 continue;
             }
             let skill_md = entry.path().join("SKILL.md");
-            if skill_md.is_file() {
-                found.insert(name, skill_md);
+            if skill_md.is_file()
+                && let Ok(canon_skill) = std::fs::canonicalize(&skill_md)
+                && canon_skill.starts_with(&canon_dir)
+            {
+                found.insert(name, canon_skill);
             }
         }
     }
@@ -788,6 +801,11 @@ fn render_composer(
     let mut input_rows: u16 = 0;
 
     let mut dim_parts: Vec<String> = Vec::new();
+    if let Some(ref sb) = status.sandbox_label
+        && !status.no_tools
+    {
+        dim_parts.push(format!("sandbox: {sb}"));
+    }
     if status.tui.show_reasoning {
         let reasoning_str = match status.reasoning {
             Some(r) => format!("{r:?}").to_ascii_lowercase(),

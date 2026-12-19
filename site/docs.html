@@ -20,7 +20,7 @@
           <path fill="currentColor" d="M165.29 165.29 H282.65 V400 H517.36 V165.29 H634.72 V517.36 H282.65 V634.72 H165.29 Z"/>
         </svg>
         <span>mu</span>
-        <span class="brand-version">v0.1.3</span>
+        <span class="brand-version">v0.1.4</span>
       </a>
 
       <nav class="site-nav" aria-label="Primary">
@@ -41,6 +41,7 @@
           <li><a href="#install">Installation</a></li>
           <li><a href="#auth">Authentication</a></li>
           <li><a href="#config">Configuration and aliases</a></li>
+          <li><a href="#sandbox">Sandboxing</a></li>
           <li><a href="#interactive">Interactive terminal UI</a></li>
           <li><a href="#sessions">Sessions and compaction</a></li>
           <li><a href="#cli">One-shot and hermetic CLI</a></li>
@@ -114,6 +115,11 @@ bash_timeout_secs = 60
 fast = "copilot/gpt-5.6-luna:off"
 smart = "copilot/claude-sonnet-5.5:high"
 
+[sandbox]
+mode = "workspace"
+network = false
+writable_paths = []
+
 [providers.ollama]
 base_url = "http://127.0.0.1:11434/v1"
 wire = "openai-chat-completions"'>Copy</button>
@@ -124,6 +130,11 @@ bash_timeout_secs = 60
 [aliases]
 fast = "copilot/gpt-5.6-luna:off"
 smart = "copilot/claude-sonnet-5.5:high"
+
+[sandbox]
+mode = "workspace"
+network = false
+writable_paths = []
 
 [providers.ollama]
 base_url = "http://127.0.0.1:11434/v1"
@@ -140,6 +151,67 @@ mu -m sonnet-5.5:low">Copy</button>
 mu -m fast                        # Configured alias from [aliases]
 mu -m sonnet-5.5:low              # Fuzzy match against available models</code></pre>
         </div>
+
+        <h2 id="sandbox">Sandboxing</h2>
+        <p>
+          <code>mu</code> confines every <code>bash</code> tool call and interactive <code>!cmd</code> / <code>!!cmd</code> shell escape using the host OS sandbox—Seatbelt (<code>sandbox-exec</code>) on macOS and Bubblewrap (<code>bwrap</code>) on Linux—with no Docker, daemon, or per-command approval prompts.
+          If the requested backend is unavailable, <code>mu</code> exits with an error rather than falling back to unrestricted mode.
+        </p>
+
+        <div tabindex="0" role="region" aria-labelledby="sandbox-caption" class="table-wrapper">
+          <table>
+            <caption id="sandbox-caption">Sandbox execution modes</caption>
+            <thead>
+              <tr>
+                <th scope="col">Mode</th>
+                <th scope="col">Workspace</th>
+                <th scope="col">Personal <code>$HOME</code></th>
+                <th scope="col">Private <code>$TMPDIR</code></th>
+                <th scope="col">Network</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th scope="row"><code>read-only</code></th>
+                <td data-label="Workspace">Read only</td>
+                <td data-label="Personal $HOME">Blocked</td>
+                <td data-label="Private $TMPDIR">Read/write (<code>0700</code>)</td>
+                <td data-label="Network">Blocked</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>workspace</code> (default)</th>
+                <td data-label="Workspace">Read/write</td>
+                <td data-label="Personal $HOME">Blocked</td>
+                <td data-label="Private $TMPDIR">Read/write (<code>0700</code>)</td>
+                <td data-label="Network">Blocked unless <code>--network</code></td>
+              </tr>
+              <tr>
+                <th scope="row"><code>unrestricted</code></th>
+                <td data-label="Workspace">Full access</td>
+                <td data-label="Personal $HOME">Full access</td>
+                <td data-label="Private $TMPDIR">Host temp dir</td>
+                <td data-label="Network">Allowed</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="code-block">
+          <button class="copy-btn" type="button" data-copy="mu
+mu --sandbox read-only
+mu --sandbox workspace --network
+mu --sandbox unrestricted">Copy</button>
+          <pre><code>mu                                 # workspace mode (default)
+mu --sandbox read-only             # read project only, no writes or network
+mu --sandbox workspace --network   # allow network inside workspace sandbox
+mu --sandbox unrestricted          # run bash directly with no sandbox wrapper</code></pre>
+        </div>
+
+        <p>
+          In <code>read-only</code> and <code>workspace</code> modes, child processes receive an allowlisted environment (preventing API keys from leaking into shell commands), <code>@file</code> attachments and local <code>./skills</code> enforce the same canonicalized read boundary, and session, history, and spill files are created with <code>0600</code> permissions.
+          Configure persistent defaults under <code>[sandbox]</code> in <code>config.toml</code> (including <code>writable_paths</code> and optional <code>max_output_bytes</code>).
+          Hermetic <code>--no-tools</code> runs skip sandbox initialization entirely.
+        </p>
 
         <h2 id="interactive">Interactive terminal UI</h2>
         <p>
@@ -319,6 +391,14 @@ mu --session my-refactor   # Open or create a named session ID or file path</cod
               <tr>
                 <th scope="row"><code>--bash-timeout &lt;SECS&gt;</code></th>
                 <td data-label="Description">Override the per-command <code>bash</code> timeout. Default is 60 seconds.</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>--sandbox &lt;MODE&gt;</code></th>
+                <td data-label="Description">Sandbox mode for <code>bash</code>: <code>read-only</code>, <code>workspace</code> (default), or <code>unrestricted</code>.</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>--network</code> / <code>--no-network</code></th>
+                <td data-label="Description">Enable or disable network access in <code>workspace</code> sandbox mode (overrides <code>config.toml</code>).</td>
               </tr>
             </tbody>
           </table>

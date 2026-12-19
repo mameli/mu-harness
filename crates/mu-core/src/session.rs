@@ -9,6 +9,9 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::UNIX_EPOCH;
 
+#[cfg(unix)]
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+
 static SESSION_SEQ: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Debug, Clone)]
@@ -337,10 +340,13 @@ impl SessionHandle {
     fn append_record(&self, record: &SessionRecord) -> Result<(), CoreError> {
         let line = serde_json::to_string(record)
             .map_err(|e| CoreError::Io(format!("failed to serialize session record: {e}")))?;
-        let mut file = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&self.path)?;
+        let mut opts = OpenOptions::new();
+        opts.create(true).append(true);
+        #[cfg(unix)]
+        opts.mode(0o600);
+        let mut file = opts.open(&self.path)?;
+        #[cfg(unix)]
+        let _ = fs::set_permissions(&self.path, fs::Permissions::from_mode(0o600));
         writeln!(file, "{line}")?;
         Ok(())
     }

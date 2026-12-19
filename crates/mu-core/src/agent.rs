@@ -1,10 +1,11 @@
 use crate::error::CoreError;
 use crate::events::Event;
 use crate::provider::{CompletionRequest, EndpointConfig, stream_completion};
-use crate::shell::{bash_tool_definition, run_bash};
+use crate::sandbox::{SandboxMode, SandboxSession};
+use crate::shell::{bash_tool_definition, run_bash, run_bash_with_sandbox};
 use crate::types::{Message, ReasoningLevel, Role, Usage};
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 use tokio::sync::mpsc;
 
@@ -30,6 +31,7 @@ pub struct AgentOptions {
     pub no_tools: bool,
     pub no_config: bool,
     pub bash_timeout_secs: u64,
+    pub sandbox: Option<Arc<SandboxSession>>,
 }
 
 pub fn build_system_prompt(
@@ -38,6 +40,7 @@ pub fn build_system_prompt(
     append_system_prompt: Option<&str>,
     no_tools: bool,
     no_config: bool,
+    sandbox: Option<&SandboxSession>,
 ) -> Option<String> {
     let mut base = if let Some(custom) = custom_system_prompt {
         if custom.is_empty() {
@@ -60,9 +63,29 @@ pub fn build_system_prompt(
             cwd.display()
         );
 
+        if let Some(sb) = sandbox {
+            let p = sb.policy();
+            match p.mode {
+                SandboxMode::ReadOnly => {
+                    prompt.push_str(
+                        "\nSandbox: read-only (writes inside or outside the workspace are blocked; network is disabled; only private $TMPDIR is writable).",
+                    );
+                }
+                SandboxMode::Workspace => {
+                    let net = if p.network { "enabled" } else { "disabled" };
+                    prompt.push_str(&format!(
+                        "\nSandbox: workspace (writes are restricted to the workspace and private $TMPDIR; personal home is blocked; network is {net})."
+                    ));
+                }
+                SandboxMode::Unrestricted => {}
+            }
+        }
+
         if !no_config {
             let agents_md = cwd.join("AGENTS.md");
-            if let Ok(content) = std::fs::read_to_string(&agents_md)
+            let allowed = sandbox.is_none_or(|sb| sb.is_path_readable(&agents_md));
+            if allowed
+                && let Ok(content) = std::fs::read_to_string(&agents_md)
                 && !content.trim().is_empty()
             {
                 prompt.push_str("\n\n# Project Instructions (AGENTS.md)\n\n");
@@ -105,6 +128,7 @@ pub async fn run_agent_turn(
             opts.append_system_prompt.as_deref(),
             opts.no_tools,
             opts.no_config,
+            opts.sandbox.as_deref(),
         )
     {
         messages.push(Message::system(sys));
@@ -174,7 +198,10 @@ pub async fn run_agent_turn(
                     .and_then(|v| v.as_u64())
                     .unwrap_or(opts.bash_timeout_secs);
 
-                let res = run_bash(cmd_str, &opts.cwd, timeout).await;
+                let res = match opts.sandbox.as_deref() {
+                    Some(sb) => run_bash_with_sandbox(cmd_str, &opts.cwd, timeout, sb).await,
+                    None => run_bash(cmd_str, &opts.cwd, timeout).await,
+                };
                 let _ = events.send(Event::ToolResult {
                     id: tc.id.clone(),
                     exit_code: res.exit_code,

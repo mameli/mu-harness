@@ -1,14 +1,17 @@
+use crate::sandbox::SandboxSession;
 use crate::types::ToolDefinition;
 use serde_json::json;
 use std::collections::VecDeque;
-use std::fs::File;
+use std::fs::{File, OpenOptions};
 use std::io::{BufReader, BufWriter, Read, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 use tokio::io::AsyncReadExt;
-use tokio::process::Command;
+
+#[cfg(unix)]
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 
 pub const SPILL_THRESHOLD_BYTES: usize = 32 * 1024;
 const PREVIEW_HALF_BYTES: usize = 8 * 1024;
@@ -52,19 +55,25 @@ struct BoundedSpillBuffer {
     tail: VecDeque<u8>,
     spill_file: Option<BufWriter<File>>,
     spill_path: Option<String>,
+    spill_dir: PathBuf,
+    max_output_bytes: Option<usize>,
+    capped: bool,
     spilled: bool,
     total_bytes: usize,
     last_byte: Option<u8>,
 }
 
 impl BoundedSpillBuffer {
-    fn new() -> Self {
+    fn new(spill_dir: PathBuf, max_output_bytes: Option<usize>) -> Self {
         Self {
             inline: Vec::new(),
             head: Vec::new(),
             tail: VecDeque::new(),
             spill_file: None,
             spill_path: None,
+            spill_dir,
+            max_output_bytes,
+            capped: false,
             spilled: false,
             total_bytes: 0,
             last_byte: None,
@@ -80,6 +89,24 @@ impl BoundedSpillBuffer {
     }
 
     fn push(&mut self, chunk: &[u8]) {
+        if chunk.is_empty() {
+            return;
+        }
+        let chunk = if let Some(limit) = self.max_output_bytes {
+            if self.total_bytes >= limit {
+                self.capped = true;
+                return;
+            }
+            let remaining = limit - self.total_bytes;
+            if chunk.len() > remaining {
+                self.capped = true;
+                &chunk[..remaining]
+            } else {
+                chunk
+            }
+        } else {
+            chunk
+        };
         if chunk.is_empty() {
             return;
         }
@@ -171,14 +198,21 @@ impl BoundedSpillBuffer {
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_millis())
             .unwrap_or(0);
-        let path = std::env::temp_dir().join(format!(
+        let path = self.spill_dir.join(format!(
             "mu-out-{}-{}-{}.log",
             ts,
             std::process::id(),
             seq
         ));
 
-        if let Ok(file) = File::create(&path) {
+        let mut opts = OpenOptions::new();
+        opts.create(true).write(true).truncate(true);
+        #[cfg(unix)]
+        opts.mode(0o600);
+
+        if let Ok(file) = opts.open(&path) {
+            #[cfg(unix)]
+            let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
             let mut writer = BufWriter::with_capacity(READ_CHUNK_BYTES, file);
             if writer.write_all(&self.inline).is_ok() {
                 self.spill_path = Some(path.to_string_lossy().to_string());
@@ -197,8 +231,18 @@ impl BoundedSpillBuffer {
     }
 
     fn finish(mut self) -> (String, Option<String>) {
+        let cap_suffix = if self.capped {
+            format!(
+                "\n[output capped at {} bytes by sandbox policy]",
+                self.max_output_bytes.unwrap_or(self.total_bytes)
+            )
+        } else {
+            String::new()
+        };
+
         if !self.spilled {
-            let text = String::from_utf8_lossy(&self.inline).into_owned();
+            let mut text = String::from_utf8_lossy(&self.inline).into_owned();
+            text.push_str(&cap_suffix);
             return (text, None);
         }
 
@@ -222,7 +266,7 @@ impl BoundedSpillBuffer {
             ),
         };
 
-        (format!("{head_str}{notice}{tail_str}"), self.spill_path)
+        (format!("{head_str}{notice}{tail_str}{cap_suffix}"), self.spill_path)
     }
 }
 
@@ -244,8 +288,12 @@ fn utf8_suffix_lossy(bytes: &[u8]) -> String {
     String::from_utf8_lossy(&bytes[start..]).into_owned()
 }
 
-async fn drain_pipe<R: AsyncReadExt + Unpin>(mut pipe: Option<R>) -> BoundedSpillBuffer {
-    let mut collector = BoundedSpillBuffer::new();
+async fn drain_pipe<R: AsyncReadExt + Unpin>(
+    mut pipe: Option<R>,
+    spill_dir: PathBuf,
+    max_output_bytes: Option<usize>,
+) -> BoundedSpillBuffer {
+    let mut collector = BoundedSpillBuffer::new(spill_dir, max_output_bytes);
     if let Some(ref mut reader) = pipe {
         let mut buf = vec![0u8; READ_CHUNK_BYTES];
         loop {
@@ -259,12 +307,32 @@ async fn drain_pipe<R: AsyncReadExt + Unpin>(mut pipe: Option<R>) -> BoundedSpil
 }
 
 pub async fn run_bash(command: &str, cwd: &Path, timeout_secs: u64) -> BashResult {
+    let sandbox = SandboxSession::unrestricted(cwd);
+    run_bash_with_sandbox(command, cwd, timeout_secs, &sandbox).await
+}
+
+pub async fn run_bash_with_sandbox(
+    command: &str,
+    cwd: &Path,
+    timeout_secs: u64,
+    sandbox: &SandboxSession,
+) -> BashResult {
     let started = Instant::now();
-    let mut cmd = Command::new("bash");
-    cmd.arg("-c")
-        .arg(command)
-        .current_dir(cwd)
-        .stdin(Stdio::null())
+    let mut cmd = match sandbox.build_bash_command(command, cwd) {
+        Ok(c) => c,
+        Err(e) => {
+            let msg = format!("sandbox error: {e}");
+            return BashResult {
+                exit_code: 126,
+                duration_ms: started.elapsed().as_millis() as u64,
+                output_for_model: msg.clone(),
+                output_preview: msg,
+                spilled_path: None,
+                timed_out: false,
+            };
+        }
+    };
+    cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
@@ -287,9 +355,23 @@ pub async fn run_bash(command: &str, cwd: &Path, timeout_secs: u64) -> BashResul
         }
     };
 
+    let spill_dir = sandbox
+        .temp_dir()
+        .map(Path::to_path_buf)
+        .unwrap_or_else(std::env::temp_dir);
+    let max_output_bytes = sandbox.policy().max_output_bytes;
+
     let child_pid = child.id();
-    let mut stdout_task = tokio::spawn(drain_pipe(child.stdout.take()));
-    let mut stderr_task = tokio::spawn(drain_pipe(child.stderr.take()));
+    let mut stdout_task = tokio::spawn(drain_pipe(
+        child.stdout.take(),
+        spill_dir.clone(),
+        max_output_bytes,
+    ));
+    let mut stderr_task = tokio::spawn(drain_pipe(
+        child.stderr.take(),
+        spill_dir.clone(),
+        max_output_bytes,
+    ));
 
     let deadline = tokio::time::Instant::now() + Duration::from_secs(timeout_secs.max(1));
 
@@ -299,10 +381,10 @@ pub async fn run_bash(command: &str, cwd: &Path, timeout_secs: u64) -> BashResul
             let status = child.wait().await;
             let out_buf = (&mut stdout_task)
                 .await
-                .unwrap_or_else(|_| BoundedSpillBuffer::new());
+                .unwrap_or_else(|_| BoundedSpillBuffer::new(spill_dir.clone(), max_output_bytes));
             let err_buf = (&mut stderr_task)
                 .await
-                .unwrap_or_else(|_| BoundedSpillBuffer::new());
+                .unwrap_or_else(|_| BoundedSpillBuffer::new(spill_dir.clone(), max_output_bytes));
             (status, out_buf, err_buf)
         },
     )
@@ -326,14 +408,14 @@ pub async fn run_bash(command: &str, cwd: &Path, timeout_secs: u64) -> BashResul
                 Ok(Ok(buf)) => buf,
                 _ => {
                     stdout_task.abort();
-                    BoundedSpillBuffer::new()
+                    BoundedSpillBuffer::new(spill_dir.clone(), max_output_bytes)
                 }
             };
             let err_buf = match tokio::time::timeout(drain_limit, &mut stderr_task).await {
                 Ok(Ok(buf)) => buf,
                 _ => {
                     stderr_task.abort();
-                    BoundedSpillBuffer::new()
+                    BoundedSpillBuffer::new(spill_dir.clone(), max_output_bytes)
                 }
             };
             (124, true, out_buf, err_buf)

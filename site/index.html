@@ -20,7 +20,7 @@
           <path fill="currentColor" d="M165.29 165.29 H282.65 V400 H517.36 V165.29 H634.72 V517.36 H282.65 V634.72 H165.29 Z"/>
         </svg>
         <span>mu</span>
-        <span class="brand-version">v0.1.3</span>
+        <span class="brand-version">v0.1.4</span>
       </a>
 
       <nav class="site-nav" aria-label="Primary">
@@ -86,8 +86,8 @@
           <p>Compiles to one 3.4 MB executable with no Node or Python runtime. Starts in about 5 ms on Apple Silicon and headless Linux.</p>
         </div>
         <div class="spec-item">
-          <h3>One stateless bash tool</h3>
-          <p>The model reads, edits, searches, and runs tests through <code>bash</code>. Large outputs truncate inline and spill to a temporary file so the model can read slices.</p>
+          <h3>One sandboxed bash tool</h3>
+          <p>The model reads, edits, searches, and runs tests through <code>bash</code>, confined by native OS sandboxing (<code>sandbox-exec</code> on macOS, <code>bwrap</code> on Linux) in <code>workspace</code> mode by default. Large outputs truncate inline and spill to a private <code>0600</code> file.</p>
         </div>
         <div class="spec-item">
           <h3>Hermetic pipe mode</h3>
