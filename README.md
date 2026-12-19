@@ -17,7 +17,7 @@ What it focuses on:
 - Isolated credentials in `~/.config/mu-harness/auth.json` (`0600`). OAuth providers (`codex`, `copilot`) never fall back to ambient environment variables.
 - Automation controls: connect and stream-idle timeouts (`--timeout`), exponential-backoff retries on transient `429`/`5xx`/network errors (`--retries`), structured output via `--json-schema`, `--jsonl` event streaming, `--max-turns`, and `cached_tokens` tracking.
 
-`mu` also includes a basic `bash` + `view_image` agent loop, optional OS sandboxing (`sandbox-exec` / `bwrap`), an inline terminal UI, and append-only JSONL sessions. Those parts are kept frozen in scope so the runner stays small. There are no file-editing tools (`read`/`edit`/`patch`), no plugin runtime, and no MCP client. For daily coding or multi-file refactors, use [Pi](https://pi.dev/), Claude Code, or Codex.
+`mu` also includes a basic `bash` + `view_image` agent loop, optional OS sandboxing (`sandbox-exec` / `bwrap`), an inline terminal UI, and append-only JSONL sessions. There are no file-editing tools (`read`/`edit`/`patch`), no plugin runtime, and no MCP client. For daily coding or multi-file refactors, use [Pi](https://pi.dev/), Claude Code, or Codex.
 
 Usage guide: [mameli.github.io/mu-harness](https://mameli.github.io/mu-harness/).
 

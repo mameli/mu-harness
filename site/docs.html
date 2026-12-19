@@ -293,7 +293,7 @@ mu -m sonnet-5.5:low              # Fuzzy match against available models</code><
 
         <h2 id="sandbox">Sandboxing (optional)</h2>
         <p>
-          The sections below cover the optional <code>bash</code> loop and inline terminal UI, both kept frozen in scope so the runner stays small.
+          The sections below cover the optional <code>bash</code> loop and inline terminal UI.
         </p>
         <p>
           <code>mu</code> runs <code>unrestricted</code> by default. You can confine every <code>bash</code> tool call and interactive <code>!cmd</code> / <code>!!cmd</code> shell escape using the host OS sandbox (Seatbelt <code>sandbox-exec</code> on macOS, Bubblewrap <code>bwrap</code> on Linux) with no Docker, daemon, or per-command approval prompts.
