@@ -46,9 +46,15 @@ enum WireMessage<'a> {
         role: &'static str,
         content: &'a str,
     },
+    MultimodalUser {
+        role: &'static str,
+        content: Vec<WireUserPart<'a>>,
+    },
     AssistantWithTools {
         role: &'static str,
         content: Option<&'a str>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        reasoning_content: Option<&'a str>,
         tool_calls: Vec<WireToolCall<'a>>,
     },
     Tool {
@@ -56,6 +62,18 @@ enum WireMessage<'a> {
         tool_call_id: &'a str,
         content: &'a str,
     },
+}
+
+#[derive(Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum WireUserPart<'a> {
+    Text { text: &'a str },
+    ImageUrl { image_url: WireImageUrl<'a> },
+}
+
+#[derive(Serialize)]
+struct WireImageUrl<'a> {
+    url: &'a str,
 }
 
 #[derive(Serialize)]
@@ -150,6 +168,7 @@ pub async fn stream_chat_completions(
     }
 
     let mut text = String::new();
+    let mut reasoning_content = String::new();
     let mut pending_tools: BTreeMap<usize, PendingToolCall> = BTreeMap::new();
     let mut finish_reason = "stop".to_string();
     let mut usage = Usage::default();
@@ -226,6 +245,7 @@ pub async fn stream_chat_completions(
                 .and_then(Value::as_str)
                 && !reasoning.is_empty()
             {
+                reasoning_content.push_str(reasoning);
                 let _ = events.send(Event::ReasoningDelta {
                     text: reasoning.to_string(),
                 });
@@ -288,6 +308,11 @@ pub async fn stream_chat_completions(
 
     Ok(TurnOutput {
         text,
+        reasoning_content: if reasoning_content.is_empty() {
+            None
+        } else {
+            Some(reasoning_content)
+        },
         tool_calls,
         finish_reason,
         usage,
@@ -300,10 +325,28 @@ fn borrow_message(msg: &Message) -> WireMessage<'_> {
             role: "system",
             content: &msg.content,
         },
-        Role::User => WireMessage::Simple {
-            role: "user",
-            content: &msg.content,
-        },
+        Role::User => {
+            if msg.images.is_empty() {
+                WireMessage::Simple {
+                    role: "user",
+                    content: &msg.content,
+                }
+            } else {
+                let mut parts = Vec::with_capacity(msg.images.len() + 1);
+                if !msg.content.is_empty() {
+                    parts.push(WireUserPart::Text { text: &msg.content });
+                }
+                for img in &msg.images {
+                    parts.push(WireUserPart::ImageUrl {
+                        image_url: WireImageUrl { url: &img.data_url },
+                    });
+                }
+                WireMessage::MultimodalUser {
+                    role: "user",
+                    content: parts,
+                }
+            }
+        }
         Role::Assistant => {
             if msg.tool_calls.is_empty() {
                 WireMessage::Simple {
@@ -330,6 +373,7 @@ fn borrow_message(msg: &Message) -> WireMessage<'_> {
                     } else {
                         Some(&msg.content)
                     },
+                    reasoning_content: msg.reasoning_content.as_deref(),
                     tool_calls: calls,
                 }
             }

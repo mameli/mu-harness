@@ -884,11 +884,16 @@ async fn run_single_turn(
                     Event::ToolCall {
                         name, arguments, ..
                     } if show_agent_stderr => {
-                        let cmd = arguments
+                        let summary = arguments
                             .get("command")
+                            .or_else(|| arguments.get("path"))
                             .and_then(|v| v.as_str())
                             .unwrap_or("");
-                        eprintln!("[tool:{name}] $ {cmd}");
+                        if name == "bash" {
+                            eprintln!("[tool:{name}] $ {summary}");
+                        } else {
+                            eprintln!("[tool:{name}] {summary}");
+                        }
                     }
                     Event::ToolResult {
                         exit_code,

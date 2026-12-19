@@ -168,7 +168,7 @@ fn append_system_prompt_and_at_file_expansion() {
     let req = server.recorded()[0].json_body();
     let msgs = req["messages"].as_array().unwrap();
     let sys = msgs[0]["content"].as_str().unwrap();
-    assert!(sys.contains("You have one tool: `bash`"));
+    assert!(sys.contains("You have two tools: `bash` and `view_image`"));
     assert!(sys.contains("Be brief."));
     assert!(sys.contains("Always respond in Italian."));
 

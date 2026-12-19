@@ -39,7 +39,7 @@ struct ResponsesTool<'a> {
 enum ResponsesInputItem<'a> {
     User {
         role: &'static str,
-        content: [ContentPart<'a>; 1],
+        content: Vec<UserContentPart<'a>>,
     },
     AssistantMessage {
         r#type: &'static str,
@@ -56,6 +56,19 @@ enum ResponsesInputItem<'a> {
         r#type: &'static str,
         call_id: &'a str,
         output: &'a str,
+    },
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+enum UserContentPart<'a> {
+    Text {
+        r#type: &'static str,
+        text: &'a str,
+    },
+    Image {
+        r#type: &'static str,
+        image_url: &'a str,
     },
 }
 
@@ -92,12 +105,22 @@ pub async fn stream_responses(
                 instructions.push_str(&msg.content);
             }
             Role::User => {
-                input_items.push(ResponsesInputItem::User {
-                    role: "user",
-                    content: [ContentPart {
+                let mut content = Vec::with_capacity(msg.images.len() + 1);
+                if !msg.content.is_empty() || msg.images.is_empty() {
+                    content.push(UserContentPart::Text {
                         r#type: "input_text",
                         text: &msg.content,
-                    }],
+                    });
+                }
+                for img in &msg.images {
+                    content.push(UserContentPart::Image {
+                        r#type: "input_image",
+                        image_url: &img.data_url,
+                    });
+                }
+                input_items.push(ResponsesInputItem::User {
+                    role: "user",
+                    content,
                 });
             }
             Role::Assistant => {
@@ -410,6 +433,7 @@ pub async fn stream_responses(
 
     Ok(TurnOutput {
         text,
+        reasoning_content: None,
         tool_calls,
         finish_reason,
         usage,

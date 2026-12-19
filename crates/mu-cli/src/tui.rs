@@ -1088,6 +1088,7 @@ pub async fn render_tui_stream(mut rx: mpsc::UnboundedReceiver<Event>, show_spin
                 md.flush_trailing();
                 let cmd = arguments
                     .get("command")
+                    .or_else(|| arguments.get("path"))
                     .and_then(|v| v.as_str())
                     .unwrap_or("")
                     .trim_end();

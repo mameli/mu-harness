@@ -3,6 +3,7 @@ pub mod auth;
 pub mod config;
 pub mod error;
 pub mod events;
+pub mod image;
 pub mod models;
 pub mod oauth_codex;
 pub mod oauth_copilot;
@@ -27,4 +28,7 @@ pub use session::{SessionHandle, SessionRecord, SessionSummary};
 pub use shell::{
     BashResult, SPILL_THRESHOLD_BYTES, bash_tool_definition, run_bash, run_bash_with_sandbox,
 };
-pub use types::{Message, ModelRef, ReasoningLevel, Role, ToolCallData, ToolDefinition, Usage};
+pub use image::{LoadedImage, MAX_IMAGE_BYTES, load_image_for_model, view_image_tool_definition};
+pub use types::{
+    ImageAttachment, Message, ModelRef, ReasoningLevel, Role, ToolCallData, ToolDefinition, Usage,
+};

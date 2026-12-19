@@ -35,6 +35,7 @@ pub struct CompletionRequest<'a> {
 #[derive(Debug, Clone)]
 pub struct TurnOutput {
     pub text: String,
+    pub reasoning_content: Option<String>,
     pub tool_calls: Vec<ToolCallData>,
     pub finish_reason: String,
     pub usage: Usage,

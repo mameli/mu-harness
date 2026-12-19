@@ -1,9 +1,10 @@
 use crate::error::CoreError;
 use crate::events::Event;
+use crate::image::{load_image_for_model, view_image_tool_definition};
 use crate::provider::{CompletionRequest, EndpointConfig, stream_completion};
 use crate::sandbox::{SandboxMode, SandboxSession};
 use crate::shell::{bash_tool_definition, run_bash, run_bash_with_sandbox};
-use crate::types::{Message, ReasoningLevel, Role, Usage};
+use crate::types::{ImageAttachment, Message, ReasoningLevel, Role, Usage};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 use std::time::Instant;
@@ -54,9 +55,10 @@ pub fn build_system_prompt(
         let mut prompt = format!(
             "You are a concise, direct engineering assistant running in a terminal.\n\
              Environment: os={}, arch={}, cwd={}.\n\
-             You have one tool: `bash`, which runs `bash -c <command>` in the current working directory. \
-             Each `bash` call is stateless (working directory changes and exported env vars do not persist across calls; chain commands with `&&` when needed). \
+             You have two tools: `bash` and `view_image`. \
+             `bash` runs `bash -c <command>` in the current working directory; each call is stateless (working directory changes and exported env vars do not persist across calls; chain commands with `&&` when needed). \
              Large outputs are truncated and spilled to a temporary file whose path is provided so you can inspect slices with `sed`, `rg`, or `tail`. \
+             Use `view_image` to visually inspect local PNG, JPEG, GIF, or WEBP images. \
              Be direct, verify changes by running commands, and avoid unnecessary narration.",
             std::env::consts::OS,
             std::env::consts::ARCH,
@@ -134,13 +136,19 @@ pub async fn run_agent_turn(
         messages.push(Message::system(sys));
     }
 
+    // Clear prior turn reasoning (DeepSeek rule: keep interleaved reasoning only within
+    // the active user turn's tool-call loop, never across separate user turns).
+    for msg in messages.iter_mut() {
+        msg.reasoning_content = None;
+    }
+
     messages.push(Message::user(user_prompt));
 
     let started = Instant::now();
     let tools = if opts.no_tools {
         Vec::new()
     } else {
-        vec![bash_tool_definition()]
+        vec![bash_tool_definition(), view_image_tool_definition()]
     };
 
     let mut turn: u32 = 0;
@@ -167,10 +175,10 @@ pub async fn run_agent_turn(
             elapsed_ms,
         });
 
-        messages.push(Message::assistant(
-            output.text.clone(),
-            output.tool_calls.clone(),
-        ));
+        messages.push(
+            Message::assistant(output.text.clone(), output.tool_calls.clone())
+                .with_reasoning_content(output.reasoning_content.clone()),
+        );
 
         if opts.no_tools || output.tool_calls.is_empty() {
             let _ = events.send(Event::Done {
@@ -179,6 +187,7 @@ pub async fn run_agent_turn(
             return Ok(total_usage);
         }
 
+        let mut pending_images: Vec<ImageAttachment> = Vec::new();
         for tc in &output.tool_calls {
             let _ = events.send(Event::ToolCall {
                 id: tc.id.clone(),
@@ -224,6 +233,60 @@ pub async fn run_agent_turn(
                 } else {
                     format!("{}\n{}", res.output_for_model.trim_end(), meter_footer)
                 }
+            } else if tc.name == "view_image" {
+                let img_started = Instant::now();
+                let raw_path = tc
+                    .arguments
+                    .get("path")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                match load_image_for_model(raw_path, &opts.cwd, opts.sandbox.as_deref()) {
+                    Ok(loaded) => {
+                        let duration_ms = img_started.elapsed().as_millis() as u64;
+                        let summary = format!(
+                            "Loaded image {} ({}, {} bytes); attached in the next message.",
+                            loaded.resolved_path.display(),
+                            loaded.attachment.mime_type,
+                            loaded.bytes_len
+                        );
+                        pending_images.push(loaded.attachment);
+                        let _ = events.send(Event::ToolResult {
+                            id: tc.id.clone(),
+                            exit_code: 0,
+                            duration_ms,
+                            output_preview: summary.clone(),
+                            spilled_path: None,
+                        });
+                        let meter_footer = format_meter_footer(
+                            0,
+                            duration_ms,
+                            output.usage.input_tokens,
+                            output.usage.output_tokens,
+                            turn,
+                            started.elapsed().as_millis() as u64,
+                        );
+                        format!("{summary}\n{meter_footer}")
+                    }
+                    Err(err_text) => {
+                        let duration_ms = img_started.elapsed().as_millis() as u64;
+                        let _ = events.send(Event::ToolResult {
+                            id: tc.id.clone(),
+                            exit_code: 1,
+                            duration_ms,
+                            output_preview: err_text.clone(),
+                            spilled_path: None,
+                        });
+                        let meter_footer = format_meter_footer(
+                            1,
+                            duration_ms,
+                            output.usage.input_tokens,
+                            output.usage.output_tokens,
+                            turn,
+                            started.elapsed().as_millis() as u64,
+                        );
+                        format!("error: {err_text}\n{meter_footer}")
+                    }
+                }
             } else {
                 let err_text = format!("unknown tool '{}'", tc.name);
                 let _ = events.send(Event::ToolResult {
@@ -237,6 +300,19 @@ pub async fn run_agent_turn(
             };
 
             messages.push(Message::tool_result(tc.id.clone(), tool_msg));
+        }
+
+        if !pending_images.is_empty() {
+            let paths: Vec<String> = pending_images
+                .iter()
+                .filter_map(|i| i.path.clone())
+                .collect();
+            let caption = if paths.is_empty() {
+                "Attached image(s) from view_image.".to_string()
+            } else {
+                format!("Attached image(s) from view_image: {}", paths.join(", "))
+            };
+            messages.push(Message::user_with_images(caption, pending_images));
         }
     }
 }
