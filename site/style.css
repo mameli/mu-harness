@@ -489,6 +489,32 @@ code {
   border-color: #4ade80;
 }
 
+.table-note {
+  margin: 0.9rem 0 0;
+  max-inline-size: var(--measure);
+  font-size: 1rem;
+  color: var(--muted);
+}
+
+.eval-details {
+  margin-block-start: 1.1rem;
+}
+
+.eval-details summary {
+  display: inline-block;
+  margin-block-end: 0.9rem;
+  color: var(--accent);
+  font-weight: 600;
+  font-size: 1.05rem;
+  cursor: pointer;
+}
+
+.eval-details summary:hover {
+  text-decoration: underline;
+  text-decoration-style: wavy;
+  text-decoration-color: var(--accent-wave);
+}
+
 /* Responsive tables (modern-web-guidance) */
 .table-wrapper {
   overflow: auto;

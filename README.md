@@ -4,21 +4,22 @@
 
 # mu-harness (`mu`)
 
-`mu` is a fast, hermetic LLM runner and micro-agent written in Rust. It compiles to a single 3.6 MB binary and starts in under 10 ms.
+`mu` is a small Rust CLI for calling AI models with your own subscriptions and API providers. It compiles to a single 3.6 MB binary, starts in under 10 ms, and needs no background daemon.
 
-Think of it as **`curl` for LLMs, plus a minimal agent loop when you need one**: built primarily for shell pipelines, structured JSON extraction, and local host apps like [Dimmela](https://github.com/mameli/Dimmela) and [Takku](https://github.com/mameli/Takku), with a small `bash` + `view_image` loop ready for quick terminal tasks.
+Think of it as `curl` for LLMs you already pay for. It handles OAuth for OpenAI Codex and GitHub Copilot (including Enterprise), API keys for OpenRouter, and OpenAI-compatible local or hosted endpoints, built for shell pipelines and local apps like [Dimmela](https://github.com/mameli/Dimmela) and [Takku](https://github.com/mameli/Takku).
 
-**What it is not:** `mu` is intentionally not built for long interactive coding sessions. It has no file-editing tools (`read`/`edit`/`patch`), no plugin runtime, and no MCP client. For multi-file refactors or all-day coding, use a dedicated coding agent like [Pi](https://pi.dev/), Claude Code, or Codex.
+The name comes from the Greek letter μ, the SI prefix for micro (10^-6). It borrows its hermetic CLI flags from [Pi](https://pi.dev/) and keeps a minimal loop inspired by [FreeHand](https://github.com/microsoft/FreeHand).
 
-The name comes from the Greek letter μ, the SI prefix for micro (10^-6). It reflects a small binary, short startup time, and a minimal tool surface, combining the core loop of [FreeHand](https://github.com/microsoft/FreeHand) with the hermetic CLI flags inspired by [Pi](https://pi.dev/).
+What it focuses on:
 
-Key capabilities:
-- **Hermetic pipe mode (`--pipe`)**: shorthand for `--no-tools --no-session --no-config`, emitting only the model response on `stdout` with zero disk writes.
-- **Automation reliability**: connect and stream-idle timeouts (`--timeout`), exponential-backoff retries on transient `429`/`5xx`/network errors (`--retries`), structured output via `--json-schema`, bounded agent loops via `--max-turns`, and `cached_tokens` tracking.
-- **Isolated credentials**: OAuth for OpenAI Codex and GitHub Copilot (including Enterprise) stored in `~/.config/mu-harness/auth.json` (`0600`), never leaking ambient env keys.
-- **Minimal fallback agent**: stateless `bash` (with optional native OS sandboxing via `sandbox-exec` / `bwrap` and spill-to-file truncation), `view_image`, turn-scoped `reasoning_content` pass-through, and append-only JSONL sessions.
+- Fast cold start (8.4 ms median) and low memory (2.8 MB on `--version`, 13.7 MB peak on a one-shot call) with no Node or Python runtime.
+- Hermetic pipe mode (`--pipe`), shorthand for `--no-tools --no-session --no-config`. Only the model response goes to `stdout`, with zero disk writes.
+- Isolated credentials in `~/.config/mu-harness/auth.json` (`0600`). OAuth providers (`codex`, `copilot`) never fall back to ambient environment variables.
+- Automation controls: connect and stream-idle timeouts (`--timeout`), exponential-backoff retries on transient `429`/`5xx`/network errors (`--retries`), structured output via `--json-schema`, `--jsonl` event streaming, `--max-turns`, and `cached_tokens` tracking.
 
-Read the usage guide at [mameli.github.io/mu-harness](https://mameli.github.io/mu-harness/).
+`mu` also includes a basic `bash` + `view_image` agent loop, optional OS sandboxing (`sandbox-exec` / `bwrap`), an inline terminal UI, and append-only JSONL sessions. Those parts are kept frozen in scope so the runner stays small. There are no file-editing tools (`read`/`edit`/`patch`), no plugin runtime, and no MCP client. For daily coding or multi-file refactors, use [Pi](https://pi.dev/), Claude Code, or Codex.
+
+Usage guide: [mameli.github.io/mu-harness](https://mameli.github.io/mu-harness/).
 
 ## Install and quick start
 
@@ -34,7 +35,7 @@ brew install mameli/mu/mu
 cargo install --git https://github.com/mameli/mu-harness mu-cli
 ```
 
-Sign in to your providers. `mu` stores credentials in `~/.config/mu-harness/auth.json` with `0600` permissions:
+Sign in to your providers. Credentials are saved to `~/.config/mu-harness/auth.json` with `0600` permissions:
 
 ```sh
 mu auth login codex                                 # OpenAI / ChatGPT Codex OAuth (PKCE, --device for headless)
@@ -43,7 +44,25 @@ mu auth login copilot --enterprise company.ghe.com  # GitHub Copilot Enterprise
 mu auth login openrouter                            # OpenRouter API key
 ```
 
-You can set a default model, aliases, and sandbox defaults in `~/.config/mu-harness/config.toml`:
+Run one-shot calls in scripts or pipes:
+
+```sh
+# Hermetic one-shot pipe (--pipe = --no-tools --no-session --no-config)
+cat transcript.txt | mu --pipe -p "Clean up punctuation" \
+  --model copilot/gpt-5.6-luna:off
+
+# Structured JSON output with timeout and retries
+cat notes.txt | mu --pipe -p "Extract action items" \
+  --model openrouter/openai/gpt-4.1-mini \
+  --json-schema @schema.json --timeout 30 --retries 2
+
+# Credential checks, raw token export, and model discovery
+mu auth status --json
+mu auth print-token copilot
+mu models --json
+```
+
+You can store defaults, model aliases, and custom OpenAI-compatible endpoints (Ollama, MLX, llama.cpp, Groq) in `~/.config/mu-harness/config.toml`:
 
 ```toml
 default_model = "copilot/gpt-5.6-luna"
@@ -52,47 +71,26 @@ default_model = "copilot/gpt-5.6-luna"
 fast = "copilot/gpt-5.6-luna:off"
 smart = "copilot/claude-sonnet-5.5:high"
 
-[sandbox]
-mode = "unrestricted"       # unrestricted (default) | workspace | read-only
-network = false             # enable network in workspace mode
-writable_paths = []         # extra writable directories (supports ~/)
+[providers.ollama]
+base_url = "http://127.0.0.1:11434/v1"
+wire = "openai-chat-completions"
 ```
 
-Run `mu`:
+When you want the optional built-in loop or inline UI:
 
 ```sh
-# Interactive inline terminal UI (native scrollback, persistent history)
-# Commands: /model, /default, /reasoning, /skill, /resume, /compact, /copy, /clear
-# Shortcuts: Shift+Tab (cycle reasoning), Tab (completions), Ctrl+G ($EDITOR), !cmd / !!cmd, @file
+mu -p "Inspect @src/main.rs" --max-turns 5 --append-system-prompt "Be terse."
 mu                              # unrestricted (default)
 mu --sandbox workspace          # confine writes to project, block $HOME & network
-mu --sandbox workspace --network
 mu --sandbox read-only          # read project only, no writes, no network
 mu "Summarize @README.md"
 mu --continue
 mu --resume
-
-# One-shot hermetic pipe (--pipe = --no-tools --no-session --no-config)
-cat transcript.txt | mu --pipe -p "Clean up punctuation" \
-  --model copilot/gpt-5.6-luna:off
-
-# Structured JSON output with timeout & retry control
-cat notes.txt | mu --pipe -p "Extract action items" \
-  --model openrouter/openai/gpt-4.1-mini \
-  --json-schema @schema.json --timeout 30 --retries 2
-
-# Bounded non-interactive agent run
-mu -p "Inspect @src/main.rs" --max-turns 5 --append-system-prompt "Be terse."
-
-# Discovery and token export
-mu auth status --json
-mu auth print-token copilot
-mu models --json
 ```
 
-## Comparison with Pi
+## Overhead comparison with Pi
 
-Measured on Apple Silicon macOS against `pi 1.10.0` using the same GitHub Copilot Enterprise account, the same Italian dictation prompt, the same system prompt, and hermetic flags with no tools and no session. Runs were interleaved (`n=20` for `--version`, `n=10` for one-shot) using `/usr/bin/time -l`:
+People often script Node-based coding agents like `pi` in headless mode to reuse Codex or Copilot OAuth subscriptions. Measured on Apple Silicon macOS against `pi 1.10.0` with the same GitHub Copilot Enterprise account, Italian dictation prompt, system prompt, and hermetic flags (no tools, no session). Runs were interleaved (`n=20` for `--version`, `n=10` for one-shot) using `/usr/bin/time -l`:
 
 | Metric | `pi` 1.10.0 | `mu` 0.1.6 |
 | :--- | :---: | :---: |
@@ -103,12 +101,17 @@ Measured on Apple Silicon macOS against `pi 1.10.0` using the same GitHub Copilo
 | One-shot (`copilot/gpt-5.6-luna`, reasoning off, `n=10`) | 1.19 s median (1.14 to 1.25 s) | 1.07 s median (1.00 to 1.45 s, -11%) |
 | Runtime and size | Node.js and npm packages | Single binary (3.6 MB) |
 | Hermetic isolation | 8 flags, settings next to auth | `--pipe` (`--no-tools --no-session --no-config`), isolated `auth.json` |
-| Agent tools | `bash`, `read`, `write`, `edit`, extensions, skills | `bash` (stateless, spill-to-file) + `view_image`, meter |
-| Interactive UI | Full TUI and extension ecosystem | Inline terminal UI with native scrollback |
 
-### Agent benchmark (Harbor / Terminal-Bench 2.0)
+On a single call from a terminal, the 120 ms wall-time gap is small because model generation dominates. Startup time and memory matter when host apps like Dimmela or Takku spawn `mu` repeatedly, when shell loops run calls in parallel, or inside tight containers and CI runners.
 
-Evaluated with [Harbor](https://github.com/laude-institute/harbor) on an 8-task sample of `terminal-bench@2.0` using the same model (`openrouter/deepseek/deepseek-v4.1-flash`) and identical Docker containers (`adaptive-rejection-sampler` at default reasoning; the other 7 tasks at `reasoning_effort=medium`).
+## Optional agent loop
+
+When tools are enabled, `mu` gives the model stateless `bash` (with optional `sandbox-exec` or `bwrap` sandboxing and spill-to-file truncation) plus `view_image`, with turn-scoped `reasoning_content` pass-through. It is not tuned for daily coding. To verify the loop itself works end to end, we ran an 8-task sample of `terminal-bench@2.0` via [Harbor](https://github.com/laude-institute/harbor) using `openrouter/deepseek/deepseek-v4.1-flash`: both `mu 0.1.5` and `pi` passed 6 of 8 tasks (75%), with `mu` using about half the turn-1 prompt overhead (~1.0k vs ~2.2k tokens).
+
+<details>
+<summary>Terminal-Bench 2.0 sample results (8 tasks)</summary>
+
+Identical Docker containers (`adaptive-rejection-sampler` at default reasoning; the other 7 tasks at `reasoning_effort=medium`).
 
 | Task | `pi` (Harbor built-in) | `mu` 0.1.5 |
 | :--- | :---: | :---: |
@@ -122,7 +125,7 @@ Evaluated with [Harbor](https://github.com/laude-institute/harbor) on an 8-task 
 | `chess-best-move` | 1.0 (51s · 84k in) | 1.0 (58s · 149k in) |
 | **Total (8 tasks)** | **6 / 8 (75%)** | **6 / 8 (75%)** |
 
-On this sample, `mu` matches `pi` in pass rate with roughly half the fixed turn-1 prompt overhead (~1.0k vs ~2.2k tokens) and lower total input token volume on multi-step build and CLI tasks. The Harbor adapter is included in [evals/harbor_mu_agent.py](evals/harbor_mu_agent.py):
+Reproduce with [evals/harbor_mu_agent.py](evals/harbor_mu_agent.py):
 
 ```sh
 PYTHONPATH=evals harbor run -d terminal-bench@2.0 \
@@ -131,7 +134,7 @@ PYTHONPATH=evals harbor run -d terminal-bench@2.0 \
   --ak reasoning_effort=medium
 ```
 
-`mu` trades breadth for speed, reliability, and isolation. It starts fast, uses minimal memory, and stays predictable inside shell pipelines and host apps like Dimmela and Takku. For long interactive coding sessions, extensions, and rich editing tools, use `pi` or a dedicated coding agent.
+</details>
 
 ## Documentation
 

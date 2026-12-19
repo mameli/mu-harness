@@ -40,19 +40,19 @@
         <ul>
           <li><a href="#install">Installation</a></li>
           <li><a href="#auth">Authentication</a></li>
+          <li><a href="#cli">One-shot and --pipe</a></li>
           <li><a href="#config">Configuration and aliases</a></li>
-          <li><a href="#sandbox">Sandboxing</a></li>
+          <li><a href="#reference">Flags and exit codes</a></li>
+          <li><a href="#sandbox">Sandboxing (optional)</a></li>
           <li><a href="#interactive">Interactive terminal UI</a></li>
           <li><a href="#sessions">Sessions and compaction</a></li>
-          <li><a href="#cli">One-shot and hermetic CLI</a></li>
-          <li><a href="#reference">Flags and exit codes</a></li>
         </ul>
       </aside>
 
       <article class="docs-content">
         <h1>Usage guide</h1>
         <p class="docs-intro">
-          Install, configure, and run <code>mu</code> in an interactive terminal, a shell script, or a host application.
+          Install, authenticate, and run <code>mu</code> from shell pipelines, host apps, or an interactive terminal.
         </p>
 
         <h2 id="install">Installation</h2>
@@ -98,6 +98,49 @@ mu auth logout copilot">Copy</button>
           <pre><code>mu auth status --json          # Check local auth state with no network call
 mu auth print-token copilot    # Print raw token to stdout and refresh OAuth if expired
 mu auth logout copilot         # Remove stored credentials</code></pre>
+        </div>
+
+        <h2 id="cli">One-shot and <code>--pipe</code></h2>
+        <p>
+          For scripts, shell pipelines, and host apps such as Dimmela or Takku, use <code>--pipe</code> (shorthand for <code>--no-tools --no-session --no-config</code>) with <code>-p</code> or piped <code>stdin</code>:
+        </p>
+
+        <div class="code-block">
+          <button class="copy-btn" type="button" data-copy='cat transcript.txt | mu --pipe -p "Clean up punctuation" \
+  --model copilot/gpt-5.6-luna:off'>Copy</button>
+          <pre><code>cat transcript.txt | mu --pipe -p "Clean up punctuation" \
+  --model copilot/gpt-5.6-luna:off</code></pre>
+        </div>
+
+        <p>
+          For structured extraction, pass a JSON Schema with <code>--json-schema</code> (inline JSON, file path, or <code>@file</code>) along with <code>--timeout</code> and <code>--retries</code>:
+        </p>
+
+        <div class="code-block">
+          <button class="copy-btn" type="button" data-copy='cat notes.txt | mu --pipe -p "Extract action items" \
+  --model openrouter/openai/gpt-4.1-mini \
+  --json-schema @schema.json --timeout 30 --retries 2'>Copy</button>
+          <pre><code>cat notes.txt | mu --pipe -p "Extract action items" \
+  --model openrouter/openai/gpt-4.1-mini \
+  --json-schema @schema.json --timeout 30 --retries 2</code></pre>
+        </div>
+
+        <p>
+          In one-shot mode, <code>stdout</code> receives only the streamed model response. Tool traces, meters, and single-line errors go to <code>stderr</code>.
+          Pass <code>--jsonl</code> to emit typed JSONL events (including <code>cached_tokens</code> when reported by the provider) on <code>stdout</code> instead.
+        </p>
+
+        <h3>System prompts and AGENTS.md</h3>
+        <p>
+          When neither <code>--no-tools</code> nor <code>--no-config</code> is set, <code>mu</code> loads <code>AGENTS.md</code> from the current working directory.
+          Use <code>--system-prompt</code> to replace the default system prompt, or repeat <code>--append-system-prompt</code> to add instructions after it:
+        </p>
+
+        <div class="code-block">
+          <button class="copy-btn" type="button" data-copy='mu -p "Review @src/main.rs" --append-system-prompt "Be terse." --append-system-prompt @rules.md'>Copy</button>
+          <pre><code>mu -p "Review @src/main.rs" \
+  --append-system-prompt "Be terse." \
+  --append-system-prompt @rules.md</code></pre>
         </div>
 
         <h2 id="config">Configuration and aliases</h2>
@@ -152,9 +195,108 @@ mu -m fast                        # Configured alias from [aliases]
 mu -m sonnet-5.5:low              # Fuzzy match against available models</code></pre>
         </div>
 
-        <h2 id="sandbox">Sandboxing</h2>
+        <h2 id="reference">Flags and exit codes</h2>
+        <div tabindex="0" role="region" aria-labelledby="flags-caption" class="table-wrapper">
+          <table>
+            <caption id="flags-caption">CLI flags reference</caption>
+            <thead>
+              <tr>
+                <th scope="col">Flag</th>
+                <th scope="col">Description</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th scope="row"><code>-p, --prompt &lt;TEXT&gt;</code></th>
+                <td data-label="Description">Run a single turn and exit. Appends piped <code>stdin</code> when present.</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>-m, --model &lt;SPEC&gt;</code></th>
+                <td data-label="Description"><code>provider/model</code>, alias, or fuzzy query, with an optional <code>:off|low|medium|high</code> suffix.</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>--reasoning &lt;LEVEL&gt;</code></th>
+                <td data-label="Description">Reasoning effort: <code>off</code>, <code>low</code>, <code>medium</code>, or <code>high</code>. Overrides the model suffix and config default.</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>--system-prompt &lt;TEXT|@FILE&gt;</code></th>
+                <td data-label="Description">Replace the default system prompt. Prefix with <code>@</code> to read from a file.</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>--append-system-prompt &lt;TEXT|@FILE&gt;</code></th>
+                <td data-label="Description">Append text or file contents to the system prompt. Can be passed multiple times.</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>--no-tools</code></th>
+                <td data-label="Description">Disable the <code>bash</code> tool and run one completion turn.</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>--no-session</code></th>
+                <td data-label="Description">Keep state in memory. Reads and writes no session or history files.</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>--no-config</code></th>
+                <td data-label="Description">Ignore <code>config.toml</code> and <code>AGENTS.md</code>. Requires <code>--model</code>.</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>--pipe</code></th>
+                <td data-label="Description">Hermetic pipe shorthand equivalent to <code>--no-tools --no-session --no-config</code>.</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>--json-schema &lt;JSON|FILE|@FILE&gt;</code></th>
+                <td data-label="Description">Enforce structured JSON output matching a JSON Schema (works on both Chat Completions and OpenAI Responses).</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>--timeout &lt;SECS&gt;</code></th>
+                <td data-label="Description">HTTP request and stream-idle timeout in seconds. Default is 120 seconds (connect timeout is 15s).</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>--retries &lt;N&gt;</code></th>
+                <td data-label="Description">Max retries with exponential backoff on transient <code>429</code>/<code>5xx</code>/network errors before output starts. Default is 2 (<code>0</code> disables).</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>--max-turns &lt;N&gt;</code></th>
+                <td data-label="Description">Maximum model turns per prompt before stopping (must be &ge; 1).</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>-c, --continue</code> / <code>-r, --resume</code></th>
+                <td data-label="Description">Resume the latest session or pick a saved session for the current directory.</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>--jsonl</code></th>
+                <td data-label="Description">Emit structured JSONL events to <code>stdout</code>.</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>--bash-timeout &lt;SECS&gt;</code></th>
+                <td data-label="Description">Override the per-command <code>bash</code> timeout. Default is 60 seconds.</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>--sandbox &lt;MODE&gt;</code></th>
+                <td data-label="Description">Sandbox mode for <code>bash</code>: <code>unrestricted</code> (default), <code>workspace</code>, or <code>read-only</code>.</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>--network</code> / <code>--no-network</code></th>
+                <td data-label="Description">Enable or disable network access in <code>workspace</code> sandbox mode (overrides <code>config.toml</code>).</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3>Exit codes</h3>
+        <ul>
+          <li><code>0</code>: Success.</li>
+          <li><code>1</code>: Runtime, network, or provider API error.</li>
+          <li><code>2</code>: CLI usage error, invalid flags, or malformed <code>config.toml</code>.</li>
+          <li><code>3</code>: Missing, expired, or rejected authentication.</li>
+          <li><code>130</code>: Interrupted by <code>Ctrl+C</code>, <code>SIGINT</code>.</li>
+        </ul>
+
+        <h2 id="sandbox">Sandboxing (optional)</h2>
         <p>
-          <code>mu</code> runs <code>unrestricted</code> by default and can optionally confine every <code>bash</code> tool call and interactive <code>!cmd</code> / <code>!!cmd</code> shell escape using the host OS sandbox—Seatbelt (<code>sandbox-exec</code>) on macOS and Bubblewrap (<code>bwrap</code>) on Linux—with no Docker, daemon, or per-command approval prompts.
+          The sections below cover the optional <code>bash</code> loop and inline terminal UI, both kept frozen in scope so the runner stays small.
+        </p>
+        <p>
+          <code>mu</code> runs <code>unrestricted</code> by default. You can confine every <code>bash</code> tool call and interactive <code>!cmd</code> / <code>!!cmd</code> shell escape using the host OS sandbox (Seatbelt <code>sandbox-exec</code> on macOS, Bubblewrap <code>bwrap</code> on Linux) with no Docker, daemon, or per-command approval prompts.
           If a sandboxed mode is requested and the backend is unavailable, <code>mu</code> exits with an error rather than falling back to unrestricted mode.
         </p>
 
@@ -304,145 +446,6 @@ mu --session my-refactor   # Open or create a named session ID or file path</cod
           When a session gets long, run <code>/compact</code> with an optional focus note such as <code>/compact keep failing tests</code>.
           <code>mu</code> appends a <code>compact</code> record to the JSONL file. Past turns stay on disk, while new turns and <code>--continue</code> load the summary.
         </p>
-
-        <h2 id="cli">One-shot and hermetic CLI</h2>
-        <p>
-          For scripts, shell pipelines, and host apps such as Dimmela or Takku, use <code>--pipe</code> (shorthand for <code>--no-tools --no-session --no-config</code>) with <code>-p</code> or piped <code>stdin</code>:
-        </p>
-
-        <div class="code-block">
-          <button class="copy-btn" type="button" data-copy='cat transcript.txt | mu --pipe -p "Clean up punctuation" \
-  --model copilot/gpt-5.6-luna:off'>Copy</button>
-          <pre><code>cat transcript.txt | mu --pipe -p "Clean up punctuation" \
-  --model copilot/gpt-5.6-luna:off</code></pre>
-        </div>
-
-        <p>
-          For structured extraction, pass a JSON Schema via <code>--json-schema</code> (inline JSON, file path, or <code>@file</code>) along with explicit <code>--timeout</code> and <code>--retries</code> controls:
-        </p>
-
-        <div class="code-block">
-          <button class="copy-btn" type="button" data-copy='cat notes.txt | mu --pipe -p "Extract action items" \
-  --model openrouter/openai/gpt-4.1-mini \
-  --json-schema @schema.json --timeout 30 --retries 2'>Copy</button>
-          <pre><code>cat notes.txt | mu --pipe -p "Extract action items" \
-  --model openrouter/openai/gpt-4.1-mini \
-  --json-schema @schema.json --timeout 30 --retries 2</code></pre>
-        </div>
-
-        <p>
-          In one-shot mode, <code>stdout</code> receives only the streamed model response. Tool traces, meters, and single-line errors go to <code>stderr</code>.
-          Pass <code>--jsonl</code> to emit typed JSONL events (including <code>cached_tokens</code> when reported by the provider) on <code>stdout</code> instead.
-        </p>
-
-        <h3>System prompts and AGENTS.md</h3>
-        <p>
-          When neither <code>--no-tools</code> nor <code>--no-config</code> is set, <code>mu</code> loads <code>AGENTS.md</code> from the current working directory.
-          Use <code>--system-prompt</code> to replace the default system prompt, or repeat <code>--append-system-prompt</code> to add instructions after it:
-        </p>
-
-        <div class="code-block">
-          <button class="copy-btn" type="button" data-copy='mu -p "Review @src/main.rs" --append-system-prompt "Be terse." --append-system-prompt @rules.md'>Copy</button>
-          <pre><code>mu -p "Review @src/main.rs" \
-  --append-system-prompt "Be terse." \
-  --append-system-prompt @rules.md</code></pre>
-        </div>
-
-        <h2 id="reference">Flags and exit codes</h2>
-        <div tabindex="0" role="region" aria-labelledby="flags-caption" class="table-wrapper">
-          <table>
-            <caption id="flags-caption">CLI flags reference</caption>
-            <thead>
-              <tr>
-                <th scope="col">Flag</th>
-                <th scope="col">Description</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr>
-                <th scope="row"><code>-p, --prompt &lt;TEXT&gt;</code></th>
-                <td data-label="Description">Run a single turn and exit. Appends piped <code>stdin</code> when present.</td>
-              </tr>
-              <tr>
-                <th scope="row"><code>-m, --model &lt;SPEC&gt;</code></th>
-                <td data-label="Description"><code>provider/model</code>, alias, or fuzzy query, with an optional <code>:off|low|medium|high</code> suffix.</td>
-              </tr>
-              <tr>
-                <th scope="row"><code>--reasoning &lt;LEVEL&gt;</code></th>
-                <td data-label="Description">Reasoning effort: <code>off</code>, <code>low</code>, <code>medium</code>, or <code>high</code>. Overrides the model suffix and config default.</td>
-              </tr>
-              <tr>
-                <th scope="row"><code>--system-prompt &lt;TEXT|@FILE&gt;</code></th>
-                <td data-label="Description">Replace the default system prompt. Prefix with <code>@</code> to read from a file.</td>
-              </tr>
-              <tr>
-                <th scope="row"><code>--append-system-prompt &lt;TEXT|@FILE&gt;</code></th>
-                <td data-label="Description">Append text or file contents to the system prompt. Can be passed multiple times.</td>
-              </tr>
-              <tr>
-                <th scope="row"><code>--no-tools</code></th>
-                <td data-label="Description">Disable the <code>bash</code> tool and run one completion turn.</td>
-              </tr>
-              <tr>
-                <th scope="row"><code>--no-session</code></th>
-                <td data-label="Description">Keep state in memory. Reads and writes no session or history files.</td>
-              </tr>
-              <tr>
-                <th scope="row"><code>--no-config</code></th>
-                <td data-label="Description">Ignore <code>config.toml</code> and <code>AGENTS.md</code>. Requires <code>--model</code>.</td>
-              </tr>
-              <tr>
-                <th scope="row"><code>--pipe</code></th>
-                <td data-label="Description">Hermetic pipe shorthand equivalent to <code>--no-tools --no-session --no-config</code>.</td>
-              </tr>
-              <tr>
-                <th scope="row"><code>--json-schema &lt;JSON|FILE|@FILE&gt;</code></th>
-                <td data-label="Description">Enforce structured JSON output matching a JSON Schema (works on both Chat Completions and OpenAI Responses).</td>
-              </tr>
-              <tr>
-                <th scope="row"><code>--timeout &lt;SECS&gt;</code></th>
-                <td data-label="Description">HTTP request and stream-idle timeout in seconds. Default is 120 seconds (connect timeout is 15s).</td>
-              </tr>
-              <tr>
-                <th scope="row"><code>--retries &lt;N&gt;</code></th>
-                <td data-label="Description">Max retries with exponential backoff on transient <code>429</code>/<code>5xx</code>/network errors before output starts. Default is 2 (<code>0</code> disables).</td>
-              </tr>
-              <tr>
-                <th scope="row"><code>--max-turns &lt;N&gt;</code></th>
-                <td data-label="Description">Maximum model turns per prompt before stopping (must be &ge; 1).</td>
-              </tr>
-              <tr>
-                <th scope="row"><code>-c, --continue</code> / <code>-r, --resume</code></th>
-                <td data-label="Description">Resume the latest session or pick a saved session for the current directory.</td>
-              </tr>
-              <tr>
-                <th scope="row"><code>--jsonl</code></th>
-                <td data-label="Description">Emit structured JSONL events to <code>stdout</code>.</td>
-              </tr>
-              <tr>
-                <th scope="row"><code>--bash-timeout &lt;SECS&gt;</code></th>
-                <td data-label="Description">Override the per-command <code>bash</code> timeout. Default is 60 seconds.</td>
-              </tr>
-              <tr>
-                <th scope="row"><code>--sandbox &lt;MODE&gt;</code></th>
-                <td data-label="Description">Sandbox mode for <code>bash</code>: <code>unrestricted</code> (default), <code>workspace</code>, or <code>read-only</code>.</td>
-              </tr>
-              <tr>
-                <th scope="row"><code>--network</code> / <code>--no-network</code></th>
-                <td data-label="Description">Enable or disable network access in <code>workspace</code> sandbox mode (overrides <code>config.toml</code>).</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-
-        <h3>Exit codes</h3>
-        <ul>
-          <li><code>0</code>: Success.</li>
-          <li><code>1</code>: Runtime, network, or provider API error.</li>
-          <li><code>2</code>: CLI usage error, invalid flags, or malformed <code>config.toml</code>.</li>
-          <li><code>3</code>: Missing, expired, or rejected authentication.</li>
-          <li><code>130</code>: Interrupted by <code>Ctrl+C</code>, <code>SIGINT</code>.</li>
-        </ul>
       </article>
     </div>
   </main>
