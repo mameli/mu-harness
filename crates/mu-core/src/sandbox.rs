@@ -38,8 +38,8 @@ const ENV_ALLOWLIST: &[&str] = &[
 #[serde(rename_all = "kebab-case")]
 pub enum SandboxMode {
     ReadOnly,
-    #[default]
     Workspace,
+    #[default]
     Unrestricted,
 }
 

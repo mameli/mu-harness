@@ -38,16 +38,16 @@ All paths respect `XDG_CONFIG_HOME` and `XDG_DATA_HOME` with standard macOS/Linu
 ### Sandboxing
 - Native OS sandboxing confines `bash` tool calls and interactive `!cmd`/`!!cmd` escapes without containers, daemons, or approval prompts (`sandbox-exec` on macOS, `bwrap` on Linux).
 - Modes (`--sandbox <mode>`):
-  - `workspace` (default): read/write inside `cwd` and a private `0700` `$TMPDIR`, personal `$HOME` blocked, network disabled unless `--network` or `network = true`.
+  - `unrestricted` (default): direct `bash -c` with zero sandbox wrapper overhead.
+  - `workspace`: read/write inside `cwd` and a private `0700` `$TMPDIR`, personal `$HOME` blocked, network disabled unless `--network` or `network = true`.
   - `read-only`: read `cwd`, write only to private `$TMPDIR`, network always disabled.
-  - `unrestricted`: direct `bash -c` with zero sandbox wrapper overhead.
 - Fail-closed: if the native backend is missing when tools are enabled and mode is not `unrestricted`, `mu` exits with code `2` instead of silently falling back.
 - Additional protections in `workspace`/`read-only`: allowlisted child environment (no API key leaks), canonicalized read-policy checks on `@file` attachments, `AGENTS.md`, and local `./skills`, `0600` spill files inside the `0700` temp dir.
 - `--no-tools` skips sandbox initialization completely.
 - Persistent defaults in `config.toml`:
   ```toml
   [sandbox]
-  mode = "workspace"          # read-only | workspace | unrestricted
+  mode = "unrestricted"       # unrestricted (default) | workspace | read-only
   network = false             # overridden by --network / --no-network
   writable_paths = []         # extra writable directories (supports ~/)
   # max_output_bytes = 1048576
@@ -88,7 +88,7 @@ accent = "green"                                # green, cyan, blue, magenta, ye
 prompt_symbol = "›"                             # Prompt prefix character(s), e.g. ">", "❯", "μ"
 placeholder = "Ask anything, @file, !cmd, /help…"  # Set "" to hide placeholder
 borders = true                                  # Top and bottom ─ rules around the composer
-show_header = true                              # Compact 1-line banner: μ mu <ver>  ~/dir (branch) · bash (workspace)
+show_header = true                              # Compact 1-line banner: μ mu <ver>  ~/dir (branch) · bash (unrestricted)
 show_git_branch = true                          # Show (branch) in the header
 show_spinner = true                             # Show inline spinner while waiting for first token
 completions = true                              # Enable / and @ inline Tab completion menu

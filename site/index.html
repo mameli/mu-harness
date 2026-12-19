@@ -87,7 +87,7 @@
         </div>
         <div class="spec-item">
           <h3>One sandboxed bash tool</h3>
-          <p>The model reads, edits, searches, and runs tests through <code>bash</code>, confined by native OS sandboxing (<code>sandbox-exec</code> on macOS, <code>bwrap</code> on Linux) in <code>workspace</code> mode by default. Large outputs truncate inline and spill to a private <code>0600</code> file.</p>
+          <p>The model reads, edits, searches, and runs tests through <code>bash</code>, with optional native OS sandboxing (<code>sandbox-exec</code> on macOS, <code>bwrap</code> on Linux) via <code>--sandbox workspace</code> or <code>read-only</code>. Large outputs truncate inline and spill to a <code>0600</code> file.</p>
         </div>
         <div class="spec-item">
           <h3>Hermetic pipe mode</h3>

@@ -2,7 +2,7 @@
 
 `mu` isolates every `bash` tool call (and interactive `!cmd` / `!!cmd` shell escapes) using the host OS's native sandbox—Seatbelt (`sandbox-exec`) on macOS and Bubblewrap (`bwrap`) on Linux—without containers, daemons, or interactive per-command approval prompts.
 
-Because `mu` exposes a single `bash` tool, confining that subprocess and its descendants covers tool execution in one place ([shell.rs](../../crates/mu-core/src/shell.rs) and [sandbox.rs](../../crates/mu-core/src/sandbox.rs)) while the main `mu` process continues handling provider HTTP requests, OAuth refresh, and sessions normally. Three explicit modes cover common workflows: `workspace` (default: read/write inside `cwd` and a private `0700` temp dir, personal `$HOME` hidden, network disabled unless `--network` or `network = true`), `read-only` (read `cwd`, write only to private `$TMPDIR`, no network), and `unrestricted` (direct `bash -c`, zero sandbox overhead).
+Because `mu` exposes a single `bash` tool, confining that subprocess and its descendants covers tool execution in one place ([shell.rs](../../crates/mu-core/src/shell.rs) and [sandbox.rs](../../crates/mu-core/src/sandbox.rs)) while the main `mu` process continues handling provider HTTP requests, OAuth refresh, and sessions normally. Three explicit modes cover common workflows: `unrestricted` (default: direct `bash -c`, zero sandbox overhead), `workspace` (read/write inside `cwd` and a private `0700` temp dir, personal `$HOME` hidden, network disabled unless `--network` or `network = true`), and `read-only` (read `cwd`, write only to private `$TMPDIR`, no network).
 
 ## Consequences
 

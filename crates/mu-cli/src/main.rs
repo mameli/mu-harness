@@ -67,7 +67,7 @@ struct Cli {
     #[arg(long = "bash-timeout")]
     bash_timeout: Option<u64>,
 
-    /// Sandbox mode for bash execution: read-only, workspace (default), unrestricted
+    /// Sandbox mode for bash execution: unrestricted (default), workspace, read-only
     #[arg(long = "sandbox")]
     sandbox: Option<String>,
 

@@ -51,7 +51,7 @@ fn extract_tool_output(server: &MockServer) -> String {
 }
 
 #[test]
-fn workspace_default_allows_cwd_and_private_tmp_but_blocks_outside_home_and_env_secrets() {
+fn workspace_sandbox_allows_cwd_and_private_tmp_but_blocks_outside_home_and_env_secrets() {
     let env = TestEnv::new();
     let home_secret = env.home.join("personal-secret.txt");
     std::fs::write(&home_secret, "TOP_SECRET_HOME_DATA").unwrap();
@@ -80,7 +80,15 @@ fn workspace_default_allows_cwd_and_private_tmp_but_blocks_outside_home_and_env_
         .env("OPENROUTER_API_KEY", "sk-should-not-leak")
         .env("MY_CUSTOM_SECRET", "super-secret-val")
         .env("MU_OPENROUTER_BASE_URL", &server.base_url)
-        .args(["-p", "test", "--no-session", "--model", "openrouter/test/m"])
+        .args([
+            "-p",
+            "test",
+            "--sandbox",
+            "workspace",
+            "--no-session",
+            "--model",
+            "openrouter/test/m",
+        ])
         .output()
         .unwrap();
 
@@ -143,7 +151,7 @@ fn workspace_network_is_blocked_by_default_and_allowed_with_flag() {
         probe_server.base_url
     );
 
-    // 1. Default workspace mode: network blocked
+    // 1. Workspace mode without --network: network blocked
     let env1 = TestEnv::new();
     let llm1 = MockServer::start_queue(vec![
         bash_call_response(&probe_cmd),
@@ -153,7 +161,15 @@ fn workspace_network_is_blocked_by_default_and_allowed_with_flag() {
         .cmd()
         .env("OPENROUTER_API_KEY", "sk-key")
         .env("MU_OPENROUTER_BASE_URL", &llm1.base_url)
-        .args(["-p", "net", "--no-session", "--model", "openrouter/test/m"])
+        .args([
+            "-p",
+            "net",
+            "--sandbox",
+            "workspace",
+            "--no-session",
+            "--model",
+            "openrouter/test/m",
+        ])
         .output()
         .unwrap();
     assert_eq!(out1.status.code(), Some(0));
@@ -215,22 +231,21 @@ fn config_writable_paths_and_unrestricted_mode_work() {
     assert_eq!(out.status.code(), Some(0));
     assert_eq!(std::fs::read_to_string(&shared_file).unwrap().trim(), "shared_ok");
 
-    // Unrestricted mode can write anywhere and read HOME
+    // Default mode (unrestricted) can write anywhere and read HOME
+    let env_default = TestEnv::new();
     let outside_dir = tempfile::tempdir().unwrap();
     let outside_file = outside_dir.path().join("free.txt");
     let server2 = MockServer::start_queue(vec![
         bash_call_response(&format!("echo free_ok > '{}'", outside_file.display())),
         final_text_response("done"),
     ]);
-    let out2 = env
+    let out2 = env_default
         .cmd()
         .env("OPENROUTER_API_KEY", "sk-key")
         .env("MU_OPENROUTER_BASE_URL", &server2.base_url)
         .args([
             "-p",
             "free",
-            "--sandbox",
-            "unrestricted",
             "--no-session",
             "--model",
             "openrouter/test/m",
@@ -257,7 +272,15 @@ fn at_file_expansion_enforces_sandbox_read_policy() {
         .cmd()
         .env("OPENROUTER_API_KEY", "sk-key")
         .env("MU_OPENROUTER_BASE_URL", &server1.base_url)
-        .args(["-p", &prompt, "--no-session", "--model", "openrouter/test/m"])
+        .args([
+            "-p",
+            &prompt,
+            "--sandbox",
+            "workspace",
+            "--no-session",
+            "--model",
+            "openrouter/test/m",
+        ])
         .output()
         .unwrap();
     assert_eq!(out1.status.code(), Some(0));
@@ -300,7 +323,14 @@ fn session_and_spill_files_have_0600_permissions() {
         .cmd()
         .env("OPENROUTER_API_KEY", "sk-key")
         .env("MU_OPENROUTER_BASE_URL", &server.base_url)
-        .args(["-p", "big", "--model", "openrouter/test/m"])
+        .args([
+            "-p",
+            "big",
+            "--sandbox",
+            "workspace",
+            "--model",
+            "openrouter/test/m",
+        ])
         .output()
         .unwrap();
     assert_eq!(out.status.code(), Some(0));

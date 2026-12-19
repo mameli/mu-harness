@@ -8,7 +8,7 @@
 
 The name comes from the Greek letter μ, the SI prefix for micro (10^-6). It reflects a small binary, short startup time, and a single `bash` tool, and pairs with [Pi](https://pi.dev/), which inspired its hermetic CLI flags.
 
-`mu` combines the core of [FreeHand](https://github.com/microsoft/FreeHand) with the hermetic flags of [Pi](https://pi.dev/). It uses a short system prompt, one stateless `bash` tool confined by a native OS sandbox, append-only JSONL sessions, and a per-turn token meter. It runs interactively in a terminal or as an isolated pipe for [Dimmela](https://github.com/mameli/Dimmela) and [Takku](https://github.com/mameli/Takku).
+`mu` combines the core of [FreeHand](https://github.com/microsoft/FreeHand) with the hermetic flags of [Pi](https://pi.dev/). It uses a short system prompt, one stateless `bash` tool with optional native OS sandboxing, append-only JSONL sessions, and a per-turn token meter. It runs interactively in a terminal or as an isolated pipe for [Dimmela](https://github.com/mameli/Dimmela) and [Takku](https://github.com/mameli/Takku).
 
 Read the usage guide at [mameli.github.io/mu-harness](https://mameli.github.io/mu-harness/).
 
@@ -45,7 +45,7 @@ fast = "copilot/gpt-5.6-luna:off"
 smart = "copilot/claude-sonnet-5.5:high"
 
 [sandbox]
-mode = "workspace"          # read-only | workspace (default) | unrestricted
+mode = "unrestricted"       # unrestricted (default) | workspace | read-only
 network = false             # enable network in workspace mode
 writable_paths = []         # extra writable directories (supports ~/)
 ```
@@ -56,10 +56,10 @@ Run `mu`:
 # Interactive inline terminal UI (native scrollback, persistent history)
 # Commands: /model, /default, /reasoning, /skill, /resume, /compact, /copy, /clear
 # Shortcuts: Shift+Tab (cycle reasoning), Tab (completions), Ctrl+G ($EDITOR), !cmd / !!cmd, @file
-mu                              # workspace sandbox (default)
-mu --sandbox read-only          # read project only, no writes, no network
+mu                              # unrestricted (default)
+mu --sandbox workspace          # confine writes to project, block $HOME & network
 mu --sandbox workspace --network
-mu --sandbox unrestricted       # no sandbox wrapper
+mu --sandbox read-only          # read project only, no writes, no network
 mu "Summarize @README.md"
 mu --continue
 mu --resume
@@ -105,4 +105,4 @@ Measured on Apple Silicon macOS against `pi 1.10.0` using the same GitHub Copilo
 - [ADR 0004](docs/adr/0004-hermetic-cli-contract.md): Hermetic CLI contract.
 - [ADR 0005](docs/adr/0005-two-wire-adapters.md): Two wire adapters (`openai-responses` and `openai-chat-completions`).
 - [ADR 0006](docs/adr/0006-stateless-bash-with-spill-to-file.md): Stateless `bash -c` with timeout and spill-to-file truncation.
-- [ADR 0007](docs/adr/0007-native-bash-sandboxing.md): Native OS sandboxing (`sandbox-exec` on macOS, `bwrap` on Linux) with `workspace` default.
+- [ADR 0007](docs/adr/0007-native-bash-sandboxing.md): Optional native OS sandboxing (`sandbox-exec` on macOS, `bwrap` on Linux).

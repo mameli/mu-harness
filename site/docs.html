@@ -116,7 +116,7 @@ fast = "copilot/gpt-5.6-luna:off"
 smart = "copilot/claude-sonnet-5.5:high"
 
 [sandbox]
-mode = "workspace"
+mode = "unrestricted"
 network = false
 writable_paths = []
 
@@ -132,7 +132,7 @@ fast = "copilot/gpt-5.6-luna:off"
 smart = "copilot/claude-sonnet-5.5:high"
 
 [sandbox]
-mode = "workspace"
+mode = "unrestricted"
 network = false
 writable_paths = []
 
@@ -154,8 +154,8 @@ mu -m sonnet-5.5:low              # Fuzzy match against available models</code><
 
         <h2 id="sandbox">Sandboxing</h2>
         <p>
-          <code>mu</code> confines every <code>bash</code> tool call and interactive <code>!cmd</code> / <code>!!cmd</code> shell escape using the host OS sandbox—Seatbelt (<code>sandbox-exec</code>) on macOS and Bubblewrap (<code>bwrap</code>) on Linux—with no Docker, daemon, or per-command approval prompts.
-          If the requested backend is unavailable, <code>mu</code> exits with an error rather than falling back to unrestricted mode.
+          <code>mu</code> runs <code>unrestricted</code> by default and can optionally confine every <code>bash</code> tool call and interactive <code>!cmd</code> / <code>!!cmd</code> shell escape using the host OS sandbox—Seatbelt (<code>sandbox-exec</code>) on macOS and Bubblewrap (<code>bwrap</code>) on Linux—with no Docker, daemon, or per-command approval prompts.
+          If a sandboxed mode is requested and the backend is unavailable, <code>mu</code> exits with an error rather than falling back to unrestricted mode.
         </p>
 
         <div tabindex="0" role="region" aria-labelledby="sandbox-caption" class="table-wrapper">
@@ -172,25 +172,25 @@ mu -m sonnet-5.5:low              # Fuzzy match against available models</code><
             </thead>
             <tbody>
               <tr>
-                <th scope="row"><code>read-only</code></th>
-                <td data-label="Workspace">Read only</td>
-                <td data-label="Personal $HOME">Blocked</td>
-                <td data-label="Private $TMPDIR">Read/write (<code>0700</code>)</td>
-                <td data-label="Network">Blocked</td>
+                <th scope="row"><code>unrestricted</code> (default)</th>
+                <td data-label="Workspace">Full access</td>
+                <td data-label="Personal $HOME">Full access</td>
+                <td data-label="Private $TMPDIR">Host temp dir</td>
+                <td data-label="Network">Allowed</td>
               </tr>
               <tr>
-                <th scope="row"><code>workspace</code> (default)</th>
+                <th scope="row"><code>workspace</code></th>
                 <td data-label="Workspace">Read/write</td>
                 <td data-label="Personal $HOME">Blocked</td>
                 <td data-label="Private $TMPDIR">Read/write (<code>0700</code>)</td>
                 <td data-label="Network">Blocked unless <code>--network</code></td>
               </tr>
               <tr>
-                <th scope="row"><code>unrestricted</code></th>
-                <td data-label="Workspace">Full access</td>
-                <td data-label="Personal $HOME">Full access</td>
-                <td data-label="Private $TMPDIR">Host temp dir</td>
-                <td data-label="Network">Allowed</td>
+                <th scope="row"><code>read-only</code></th>
+                <td data-label="Workspace">Read only</td>
+                <td data-label="Personal $HOME">Blocked</td>
+                <td data-label="Private $TMPDIR">Read/write (<code>0700</code>)</td>
+                <td data-label="Network">Blocked</td>
               </tr>
             </tbody>
           </table>
@@ -198,13 +198,13 @@ mu -m sonnet-5.5:low              # Fuzzy match against available models</code><
 
         <div class="code-block">
           <button class="copy-btn" type="button" data-copy="mu
-mu --sandbox read-only
+mu --sandbox workspace
 mu --sandbox workspace --network
-mu --sandbox unrestricted">Copy</button>
-          <pre><code>mu                                 # workspace mode (default)
-mu --sandbox read-only             # read project only, no writes or network
+mu --sandbox read-only">Copy</button>
+          <pre><code>mu                                 # unrestricted mode (default)
+mu --sandbox workspace             # confine writes to project, block $HOME &amp; network
 mu --sandbox workspace --network   # allow network inside workspace sandbox
-mu --sandbox unrestricted          # run bash directly with no sandbox wrapper</code></pre>
+mu --sandbox read-only             # read project only, no writes or network</code></pre>
         </div>
 
         <p>
@@ -394,7 +394,7 @@ mu --session my-refactor   # Open or create a named session ID or file path</cod
               </tr>
               <tr>
                 <th scope="row"><code>--sandbox &lt;MODE&gt;</code></th>
-                <td data-label="Description">Sandbox mode for <code>bash</code>: <code>read-only</code>, <code>workspace</code> (default), or <code>unrestricted</code>.</td>
+                <td data-label="Description">Sandbox mode for <code>bash</code>: <code>unrestricted</code> (default), <code>workspace</code>, or <code>read-only</code>.</td>
               </tr>
               <tr>
                 <th scope="row"><code>--network</code> / <code>--no-network</code></th>
