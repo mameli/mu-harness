@@ -6,9 +6,9 @@
 
 `mu` is a personal terminal agent written in Rust. It compiles to a single 3.4 MB binary and starts in about 5 ms.
 
-The name comes from the Greek letter μ, the SI prefix for micro (10^-6). It reflects a small binary, short startup time, and a single `bash` tool, and pairs with [Pi](https://pi.dev/), which inspired its hermetic CLI flags.
+The name comes from the Greek letter μ, the SI prefix for micro (10^-6). It reflects a small binary, short startup time, and a minimal tool surface (`bash` and `view_image`), and pairs with [Pi](https://pi.dev/), which inspired its hermetic CLI flags.
 
-`mu` combines the core of [FreeHand](https://github.com/microsoft/FreeHand) with the hermetic flags of [Pi](https://pi.dev/). It uses a short system prompt, one stateless `bash` tool with optional native OS sandboxing, append-only JSONL sessions, and a per-turn token meter. It runs interactively in a terminal or as an isolated pipe for [Dimmela](https://github.com/mameli/Dimmela) and [Takku](https://github.com/mameli/Takku).
+`mu` combines the core of [FreeHand](https://github.com/microsoft/FreeHand) with the hermetic flags of [Pi](https://pi.dev/). It uses a short system prompt, a stateless `bash` tool with optional native OS sandboxing, a `view_image` tool for multimodal models, turn-scoped `reasoning_content` pass-through for thinking models, append-only JSONL sessions, and a per-turn token meter. It runs interactively in a terminal or as an isolated pipe for [Dimmela](https://github.com/mameli/Dimmela) and [Takku](https://github.com/mameli/Takku).
 
 Read the usage guide at [mameli.github.io/mu-harness](https://mameli.github.io/mu-harness/).
 
@@ -91,8 +91,33 @@ Measured on Apple Silicon macOS against `pi 1.10.0` using the same GitHub Copilo
 | One-shot (`copilot/gpt-5.6-luna`, reasoning off, `n=10`) | 1.10 s median (1.06 to 1.26 s) | 0.94 s median (0.91 to 1.01 s, -15%) |
 | Runtime and size | Node.js and npm packages | Single binary (3.4 MB) |
 | Hermetic isolation | 7 flags, settings next to auth | `--no-tools --no-session --no-config`, isolated `auth.json` |
-| Agent tools | `bash`, `read`, `write`, `edit`, extensions, skills | One stateless `bash` tool, streaming spill-to-file, meter |
+| Agent tools | `bash`, `read`, `write`, `edit`, extensions, skills | `bash` (stateless, spill-to-file) + `view_image`, meter |
 | Interactive UI | Full TUI and extension ecosystem | Inline terminal UI with native scrollback |
+
+### Agent benchmark (Harbor / Terminal-Bench 2.0)
+
+Evaluated with [Harbor](https://github.com/laude-institute/harbor) on an 8-task sample of `terminal-bench@2.0` using the same model (`openrouter/deepseek/deepseek-v4.1-flash`) and identical Docker containers (`adaptive-rejection-sampler` at default reasoning; the other 7 tasks at `reasoning_effort=medium`).
+
+| Task | `pi` (Harbor built-in) | `mu` 0.1.5 |
+| :--- | :---: | :---: |
+| `adaptive-rejection-sampler` | 0.0 (18m24s · 2.52M in) | **1.0** (17m50s · 571k in) |
+| `bn-fit-modify` | 0.0 (145s · 185k in) | 0.0 (130s · 95k in) |
+| `break-filter-js-from-html` | 1.0 (93s · 129k in) | **1.0** (**28s** · **15k in**) |
+| `build-cython-ext` | 1.0 (310s · 1.44M in) | 1.0 (386s · 1.06M in) |
+| `build-pmars` | 1.0 (95s · 221k in) | 1.0 (101s · 100k in) |
+| `build-pov-ray` | 1.0 (272s · 2.01M in) | **1.0** (**105s** · **199k in**) |
+| `cancel-async-tasks` | **1.0** (45s · 40k in) | 0.0 (89s · 20k in) |
+| `chess-best-move` | 1.0 (51s · 84k in) | 1.0 (58s · 149k in) |
+| **Total (8 tasks)** | **6 / 8 (75%)** | **6 / 8 (75%)** |
+
+On this sample, `mu` matches `pi` in pass rate with roughly half the fixed turn-1 prompt overhead (~1.0k vs ~2.2k tokens) and lower total input token volume on multi-step build and CLI tasks. The Harbor adapter is included in [evals/harbor_mu_agent.py](evals/harbor_mu_agent.py):
+
+```sh
+PYTHONPATH=evals harbor run -d terminal-bench@2.0 \
+  -a harbor_mu_agent:MuAgent \
+  -m openrouter/deepseek/deepseek-v4.1-flash \
+  --ak reasoning_effort=medium
+```
 
 `mu` trades breadth for speed and isolation. It starts faster, uses less disk space, and isolates runs for shell pipelines and host apps like Dimmela and Takku. `pi` covers more ground for interactive coding with extensions, skills, and more built-in providers.
 

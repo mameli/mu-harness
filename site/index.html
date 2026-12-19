@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
   <title>mu, a fast terminal agent in Rust</title>
-  <meta name="description" content="A 3.4 MB native Rust terminal agent with 5 ms cold start, one stateless bash tool, isolated OAuth credentials, and hermetic CLI flags.">
+  <meta name="description" content="A 3.4 MB native Rust terminal agent with 5 ms cold start, sandboxed bash + view_image tools, isolated OAuth credentials, and hermetic CLI flags.">
   <link rel="icon" href="logo.svg" type="image/svg+xml">
   <link rel="preload" href="fonts/EBGaramond-Regular.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="style.css">
@@ -20,7 +20,7 @@
           <path fill="currentColor" d="M165.29 165.29 H282.65 V400 H517.36 V165.29 H634.72 V517.36 H282.65 V634.72 H165.29 Z"/>
         </svg>
         <span>mu</span>
-        <span class="brand-version">v0.1.4</span>
+        <span class="brand-version">v0.1.5</span>
       </a>
 
       <nav class="site-nav" aria-label="Primary">
@@ -39,7 +39,7 @@
         <h1>A fast terminal agent in Rust.</h1>
         <p class="hero-lead">
           <code>mu</code> is a single 3.4 MB Rust binary that starts in about 5 ms.
-          It runs with one stateless <code>bash</code> tool and hermetic CLI flags, so you can use it in an interactive terminal or inside a shell pipe.
+          It runs with two minimal tools (<code>bash</code> and <code>view_image</code>) and hermetic CLI flags, so you can use it in an interactive terminal or inside a shell pipe.
         </p>
         <div class="hero-actions">
           <a class="button-primary" href="docs.html">Read the guide</a>
@@ -50,7 +50,7 @@
       <div class="name-note" aria-label="Meaning of the name mu">
         <p>
           <strong>Why mu (μ).</strong> The twelfth letter of the Greek alphabet is the SI prefix for micro, 10<sup>−6</sup>.
-          It describes a small binary, short startup time, and a single tool, and pairs with <a href="https://pi.dev/">Pi</a>, which inspired its hermetic CLI flags.
+          It describes a small binary, short startup time, and a minimal tool surface, and pairs with <a href="https://pi.dev/">Pi</a>, which inspired its hermetic CLI flags.
         </p>
       </div>
 
@@ -86,8 +86,8 @@
           <p>Compiles to one 3.4 MB executable with no Node or Python runtime. Starts in about 5 ms on Apple Silicon and headless Linux.</p>
         </div>
         <div class="spec-item">
-          <h3>One sandboxed bash tool</h3>
-          <p>The model reads, edits, searches, and runs tests through <code>bash</code>, with optional native OS sandboxing (<code>sandbox-exec</code> on macOS, <code>bwrap</code> on Linux) via <code>--sandbox workspace</code> or <code>read-only</code>. Large outputs truncate inline and spill to a <code>0600</code> file.</p>
+          <h3>Two minimal tools</h3>
+          <p>The model works through stateless <code>bash</code> (with optional native OS sandboxing via <code>sandbox-exec</code> on macOS or <code>bwrap</code> on Linux, plus inline truncation and <code>0600</code> spill files) and <code>view_image</code> for local PNG, JPEG, GIF, and WEBP inspection. Thinking models also get turn-scoped <code>reasoning_content</code> pass-through without bloating saved sessions.</p>
         </div>
         <div class="spec-item">
           <h3>Hermetic pipe mode</h3>
@@ -159,6 +159,73 @@
               <th scope="row">Hermetic isolation</th>
               <td data-label="pi 1.10.0">7 flags</td>
               <td data-label="mu 0.1.2"><code>--no-tools --no-session --no-config</code></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="section">
+      <h2>Agent benchmark (Terminal-Bench 2.0)</h2>
+      <p>
+        Evaluated with <a href="https://github.com/laude-institute/harbor">Harbor</a> on an 8-task sample of <code>terminal-bench@2.0</code> using the same model (<code>openrouter/deepseek/deepseek-v4.1-flash</code>) and identical Docker containers. Both harnesses passed 6 of 8 tasks (75%), while <code>mu</code> started with roughly half the turn-1 prompt overhead (~1.0k vs ~2.2k tokens) and used substantially fewer input tokens on multi-step build and CLI tasks. Reproducible with <a href="https://github.com/mameli/mu-harness/blob/main/evals/harbor_mu_agent.py"><code>evals/harbor_mu_agent.py</code></a>.
+      </p>
+
+      <div tabindex="0" role="region" aria-labelledby="tbench-caption" class="table-wrapper">
+        <table>
+          <caption id="tbench-caption">8-task Terminal-Bench 2.0 comparison via Harbor (deepseek-v4.1-flash)</caption>
+          <thead>
+            <tr>
+              <th scope="col">Task</th>
+              <th scope="col">pi (Harbor built-in)</th>
+              <th scope="col">mu 0.1.5</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <th scope="row"><code>adaptive-rejection-sampler</code></th>
+              <td data-label="pi">0.0 (18m24s · 2.52M in)</td>
+              <td data-label="mu 0.1.5"><strong>1.0</strong> (17m50s · 571k in)</td>
+            </tr>
+            <tr>
+              <th scope="row"><code>bn-fit-modify</code></th>
+              <td data-label="pi">0.0 (145s · 185k in)</td>
+              <td data-label="mu 0.1.5">0.0 (130s · 95k in)</td>
+            </tr>
+            <tr>
+              <th scope="row"><code>break-filter-js-from-html</code></th>
+              <td data-label="pi">1.0 (93s · 129k in)</td>
+              <td data-label="mu 0.1.5"><strong>1.0</strong> (<strong>28s</strong> · <strong>15k in</strong>)</td>
+            </tr>
+            <tr>
+              <th scope="row"><code>build-cython-ext</code></th>
+              <td data-label="pi">1.0 (310s · 1.44M in)</td>
+              <td data-label="mu 0.1.5">1.0 (386s · 1.06M in)</td>
+            </tr>
+            <tr>
+              <th scope="row"><code>build-pmars</code></th>
+              <td data-label="pi">1.0 (95s · 221k in)</td>
+              <td data-label="mu 0.1.5">1.0 (101s · 100k in)</td>
+            </tr>
+            <tr>
+              <th scope="row"><code>build-pov-ray</code></th>
+              <td data-label="pi">1.0 (272s · 2.01M in)</td>
+              <td data-label="mu 0.1.5"><strong>1.0</strong> (<strong>105s</strong> · <strong>199k in</strong>)</td>
+            </tr>
+            <tr>
+              <th scope="row"><code>cancel-async-tasks</code></th>
+              <td data-label="pi"><strong>1.0</strong> (45s · 40k in)</td>
+              <td data-label="mu 0.1.5">0.0 (89s · 20k in)</td>
+            </tr>
+            <tr>
+              <th scope="row"><code>chess-best-move</code></th>
+              <td data-label="pi">1.0 (51s · 84k in)</td>
+              <td data-label="mu 0.1.5">1.0 (58s · 149k in)</td>
+            </tr>
+            <tr>
+              <th scope="row"><strong>Total (8 tasks)</strong></th>
+              <td data-label="pi"><strong>6 / 8 (75%)</strong></td>
+              <td data-label="mu 0.1.5"><strong>6 / 8 (75%)</strong></td>
             </tr>
           </tbody>
         </table>
