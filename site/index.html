@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
   <title>mu, curl for your AI subscriptions and providers</title>
-  <meta name="description" content="A 3.6 MB Rust CLI for calling AI models with your own subscriptions and providers. Starts in 8.4 ms, uses 13.7 MB peak RAM, needs no daemon, and runs hermetically with --pipe.">
+  <meta name="description" content="A 3.7 MB Rust CLI for calling AI models with your own subscriptions and providers. Starts in 8.4 ms, uses 13.7 MB peak RAM, needs no daemon, and runs hermetically with --pipe.">
   <link rel="icon" href="logo.svg" type="image/svg+xml">
   <link rel="preload" href="fonts/EBGaramond-Regular.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="style.css">
@@ -20,7 +20,7 @@
           <path fill="currentColor" d="M165.29 165.29 H282.65 V400 H517.36 V165.29 H634.72 V517.36 H282.65 V634.72 H165.29 Z"/>
         </svg>
         <span>mu</span>
-        <span class="brand-version">v0.1.6</span>
+        <span class="brand-version">v0.1.7</span>
       </a>
 
       <nav class="site-nav" aria-label="Primary">
@@ -38,8 +38,8 @@
       <div class="hero-copy">
         <h1><code>curl</code> for your AI subscriptions and providers.</h1>
         <p class="hero-lead">
-          <code>mu</code> is a single 3.6 MB Rust binary that starts in 8.4 ms and needs no daemon.
-          Call OpenAI Codex, GitHub Copilot, OpenRouter, or local OpenAI-compatible endpoints from shell scripts and apps like Dimmela and Takku, with low memory overhead and zero disk writes in <code>--pipe</code> mode.
+          <code>mu</code> is a single 3.7 MB Rust binary that starts in 8.4 ms and needs no daemon.
+          Call OpenAI Codex, GitHub Copilot, OpenRouter, coding plans (<code>zai</code>, <code>minimax</code>, <code>kimi</code>), or custom OpenAI- and Anthropic-compatible endpoints from shell scripts and apps like Dimmela and Takku, with low memory overhead and zero disk writes in <code>--pipe</code> mode.
         </p>
         <div class="hero-actions">
           <a class="button-primary" href="docs.html">Read the guide</a>
@@ -75,9 +75,14 @@
 <span class="t-prompt">$ </span>cat notes.txt | mu --pipe -p "Extract action items" \
     --model openrouter/openai/gpt-4.1-mini --json-schema @schema.json --timeout 30
 
-<span class="t-comment"># Export a refreshed OAuth token or list available models</span>
+<span class="t-comment"># Image attachment and token/temperature guardrails in --pipe mode</span>
+<span class="t-prompt">$ </span>mu --pipe -p "Summarize this screenshot" \
+    --model openrouter/openai/gpt-4.1-mini --image shot.png --max-tokens 512 --temperature 0
+
+<span class="t-comment"># Export a refreshed OAuth token, refresh model cache, or run ACP</span>
 <span class="t-prompt">$ </span>mu auth print-token copilot
-<span class="t-prompt">$ </span>mu models --json</code></pre>
+<span class="t-prompt">$ </span>mu models --refresh --json
+<span class="t-prompt">$ </span>mu acp --sandbox workspace</code></pre>
       </div>
     </section>
 
@@ -90,7 +95,7 @@
       <div class="spec-grid">
         <div class="spec-item">
           <h3>Low footprint</h3>
-          <p>Compiles to one 3.6 MB binary with no Node or Python runtime. Starts in 8.4 ms median and uses 2.8 MB RAM on <code>--version</code>, or 13.7 MB peak on a one-shot request.</p>
+          <p>Compiles to one 3.7 MB binary with no Node or Python runtime. Starts in 8.4 ms median and uses 2.8 MB RAM on <code>--version</code>, or 13.7 MB peak on a one-shot request.</p>
         </div>
         <div class="spec-item">
           <h3>Subscriptions without a daemon</h3>
@@ -102,15 +107,15 @@
         </div>
         <div class="spec-item">
           <h3>Built for scripts and apps</h3>
-          <p>Connect and stream-idle timeouts (<code>--timeout</code>), exponential-backoff retries on transient <code>429</code>/<code>5xx</code> errors (<code>--retries</code>), structured <code>--json-schema</code> output, <code>--jsonl</code> events, <code>--max-turns</code>, and <code>cached_tokens</code>.</p>
+          <p>Connect and stream-idle timeouts (<code>--timeout</code>), exponential-backoff retries on transient <code>429</code>/<code>5xx</code> errors (<code>--retries</code>), structured <code>--json-schema</code> output, repeatable <code>--image</code>, <code>--max-tokens</code>/<code>--temperature</code>, <code>--jsonl</code> events, <code>--max-turns</code>, and <code>cached_tokens</code>.</p>
         </div>
         <div class="spec-item">
           <h3>Your own endpoints</h3>
-          <p>Works with OpenRouter and any custom OpenAI-compatible endpoint such as Ollama, MLX, llama.cpp, or Groq configured in <code>config.toml</code>.</p>
+          <p>Works with OpenRouter, built-in coding plans (<code>zai</code>, <code>minimax</code>, <code>kimi</code>), and custom OpenAI-compatible or <code>anthropic-messages</code> endpoints in <code>config.toml</code> with custom <code>headers</code> and <code>reasoning_dialect</code>.</p>
         </div>
         <div class="spec-item">
           <h3>Optional agent loop</h3>
-          <p>When tools are enabled, the model gets stateless <code>bash</code> (with optional <code>sandbox-exec</code> or <code>bwrap</code> sandboxing) and <code>view_image</code>, plus an inline UI with JSONL sessions.</p>
+          <p>When tools are enabled, the model gets stateless <code>bash</code> (with optional <code>sandbox-exec</code> or <code>bwrap</code> sandboxing) and <code>view_image</code>, plus an inline UI, JSONL sessions, and an optional <code>mu acp</code> JSON-RPC 2.0 server over <code>stdio</code>.</p>
         </div>
       </div>
     </section>

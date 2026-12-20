@@ -20,7 +20,7 @@
           <path fill="currentColor" d="M165.29 165.29 H282.65 V400 H517.36 V165.29 H634.72 V517.36 H282.65 V634.72 H165.29 Z"/>
         </svg>
         <span>mu</span>
-        <span class="brand-version">v0.1.6</span>
+        <span class="brand-version">v0.1.7</span>
       </a>
 
       <nav class="site-nav" aria-label="Primary">
@@ -46,6 +46,7 @@
           <li><a href="#sandbox">Sandboxing (optional)</a></li>
           <li><a href="#interactive">Interactive terminal UI</a></li>
           <li><a href="#sessions">Sessions and compaction</a></li>
+          <li><a href="#acp">ACP server (optional)</a></li>
         </ul>
       </aside>
 
@@ -78,7 +79,10 @@
           <button class="copy-btn" type="button" data-copy="mu auth login codex
 mu auth login copilot
 mu auth login copilot --enterprise company.ghe.com
-mu auth login openrouter">Copy</button>
+mu auth login openrouter
+mu auth login zai
+mu auth login minimax
+mu auth login kimi">Copy</button>
           <pre><code># OpenAI / ChatGPT Codex OAuth (PKCE; add --device on headless servers)
 mu auth login codex
 
@@ -86,8 +90,11 @@ mu auth login codex
 mu auth login copilot
 mu auth login copilot --enterprise company.ghe.com
 
-# OpenRouter API key
-mu auth login openrouter</code></pre>
+# API-key gateways and coding plans (also read *_API_KEY env vars)
+mu auth login openrouter
+mu auth login zai
+mu auth login minimax
+mu auth login kimi</code></pre>
         </div>
 
         <h3>Inspecting credentials and exporting tokens</h3>
@@ -126,6 +133,19 @@ mu auth logout copilot         # Remove stored credentials</code></pre>
         </div>
 
         <p>
+          For multimodal one-shot calls, repeat <code>--image</code> (PNG, JPEG, GIF, or WEBP), and optionally cap output or sampling with <code>--max-tokens</code> and <code>--temperature</code>:
+        </p>
+
+        <div class="code-block">
+          <button class="copy-btn" type="button" data-copy='mu --pipe -p "Compare these screenshots" \
+  --model openrouter/openai/gpt-4.1-mini \
+  --image before.png --image after.png --max-tokens 512 --temperature 0'>Copy</button>
+          <pre><code>mu --pipe -p "Compare these screenshots" \
+  --model openrouter/openai/gpt-4.1-mini \
+  --image before.png --image after.png --max-tokens 512 --temperature 0</code></pre>
+        </div>
+
+        <p>
           In one-shot mode, <code>stdout</code> receives only the streamed model response. Tool traces, meters, and single-line errors go to <code>stderr</code>.
           Pass <code>--jsonl</code> to emit typed JSONL events (including <code>cached_tokens</code> when reported by the provider) on <code>stdout</code> instead.
         </p>
@@ -146,7 +166,7 @@ mu auth logout copilot         # Remove stored credentials</code></pre>
         <h2 id="config">Configuration and aliases</h2>
         <p>
           When you start <code>mu</code> interactively without a default model, it opens a model picker and writes your choice to <code>~/.config/mu-harness/config.toml</code>.
-          You can edit that file to set model aliases, default reasoning effort, or custom OpenAI-compatible endpoints such as Ollama, MLX, llama.cpp, or Groq:
+          You can edit that file to set model aliases, default reasoning effort, custom OpenAI-compatible or <code>anthropic-messages</code> endpoints, request <code>headers</code>, and <code>reasoning_dialect</code>:
         </p>
 
         <div class="code-block">
@@ -165,7 +185,21 @@ writable_paths = []
 
 [providers.ollama]
 base_url = "http://127.0.0.1:11434/v1"
-wire = "openai-chat-completions"'>Copy</button>
+wire = "openai-chat-completions"
+
+[providers.custom_gw]
+base_url = "https://gateway.example/v1"
+wire = "openai-chat-completions"
+api_key_env = "CUSTOM_GW_KEY"
+reasoning_dialect = "reasoning-object"
+
+[providers.custom_gw.headers]
+X-Custom-Client = "mu"
+
+[providers.coding_plan]
+base_url = "https://api.minimax.io/anthropic"
+wire = "anthropic-messages"
+api_key_env = "MINIMAX_API_KEY"'>Copy</button>
           <pre><code>default_model = "copilot/gpt-5.6-luna"
 default_reasoning = "low"
 bash_timeout_secs = 60
@@ -181,8 +215,26 @@ writable_paths = []
 
 [providers.ollama]
 base_url = "http://127.0.0.1:11434/v1"
-wire = "openai-chat-completions"</code></pre>
+wire = "openai-chat-completions"
+
+[providers.custom_gw]
+base_url = "https://gateway.example/v1"
+wire = "openai-chat-completions"
+api_key_env = "CUSTOM_GW_KEY"
+reasoning_dialect = "reasoning-object"
+
+[providers.custom_gw.headers]
+X-Custom-Client = "mu"
+
+[providers.coding_plan]
+base_url = "https://api.minimax.io/anthropic"
+wire = "anthropic-messages"
+api_key_env = "MINIMAX_API_KEY"</code></pre>
         </div>
+
+        <p>
+          Model discovery caches results for 5 minutes under <code>$XDG_CACHE_HOME/mu-harness/models-cache.json</code> (skipped under <code>--no-config</code> / <code>--pipe</code>). Run <code>mu models --refresh</code> to bypass the cache.
+        </p>
 
         <h3>Model shorthand and fuzzy matching</h3>
         <p>Append a reasoning level after <code>:</code> or pass a short fuzzy query instead of the full <code>provider/model</code> string:</p>
@@ -257,6 +309,18 @@ mu -m sonnet-5.5:low              # Fuzzy match against available models</code><
               <tr>
                 <th scope="row"><code>--max-turns &lt;N&gt;</code></th>
                 <td data-label="Description">Maximum model turns per prompt before stopping (must be &ge; 1).</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>--max-tokens &lt;N&gt;</code></th>
+                <td data-label="Description">Cap output tokens per model response (must be &ge; 1; omitted when unset).</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>--temperature &lt;F&gt;</code></th>
+                <td data-label="Description">Sampling temperature from <code>0.0</code> to <code>2.0</code> (omitted when unset or when Anthropic extended thinking is active).</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>--image &lt;PATH&gt;</code></th>
+                <td data-label="Description">Attach a local PNG, JPEG, GIF, or WEBP image in one-shot or <code>--pipe</code> mode. Repeatable.</td>
               </tr>
               <tr>
                 <th scope="row"><code>-c, --continue</code> / <code>-r, --resume</code></th>
@@ -445,6 +509,18 @@ mu --session my-refactor   # Open or create a named session ID or file path</cod
         <p>
           When a session gets long, run <code>/compact</code> with an optional focus note such as <code>/compact keep failing tests</code>.
           <code>mu</code> appends a <code>compact</code> record to the JSONL file. Past turns stay on disk, while new turns and <code>--continue</code> load the summary.
+        </p>
+
+        <h2 id="acp">ACP server (optional)</h2>
+        <p>
+          Run <code>mu acp</code> to expose <code>mu</code> as a minimal Agent Client Protocol (JSON-RPC 2.0) server over line-delimited <code>stdio</code> for editors and orchestrators such as Zed or JetBrains:
+        </p>
+        <div class="code-block">
+          <button class="copy-btn" type="button" data-copy="mu acp --sandbox workspace">Copy</button>
+          <pre><code>mu acp --sandbox workspace</code></pre>
+        </div>
+        <p>
+          Supports <code>initialize</code>, <code>session/new</code>, <code>session/load</code>, <code>session/set_model</code>, <code>session/set_config_option</code> (<code>reasoning</code>), <code>session/prompt</code> (text and inline images), and <code>session/cancel</code>. Shared flags such as <code>--model</code>, <code>--reasoning</code>, <code>--sandbox</code>, and <code>--no-session</code> act as defaults for sessions opened by that process.
         </p>
       </article>
     </div>
