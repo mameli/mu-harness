@@ -4,7 +4,7 @@
 
 # mu-harness (`mu`)
 
-`mu` is a small Rust CLI for calling AI models with your own subscriptions and API providers. It compiles to a single 3.6 MB binary, starts in under 10 ms, and needs no background daemon.
+`mu` is a small Rust CLI for calling AI models with your own subscriptions and API providers. It compiles to a single 3.7 MB binary, starts in ~11 ms, and needs no background daemon.
 
 Think of it as `curl` for LLMs you already pay for. It handles OAuth for OpenAI Codex and GitHub Copilot (including Enterprise), API keys for OpenRouter, and OpenAI-compatible local or hosted endpoints, built for shell pipelines and local apps like [Dimmela](https://github.com/mameli/Dimmela) and [Takku](https://github.com/mameli/Takku).
 
@@ -12,7 +12,7 @@ The name comes from the Greek letter μ, the SI prefix for micro (10^-6). It bor
 
 What it focuses on:
 
-- Fast cold start (8.4 ms median) and low memory (2.8 MB on `--version`, 13.7 MB peak on a one-shot call) with no Node or Python runtime.
+- Fast cold start (11.0 ms median) and low memory (2.8 MB on `--version`, 13.8 MB peak on a one-shot call) with no Node or Python runtime.
 - Hermetic pipe mode (`--pipe`), shorthand for `--no-tools --no-session --no-config`. Only the model response goes to `stdout`, with zero disk writes.
 - Isolated credentials in `~/.config/mu-harness/auth.json` (`0600`). OAuth providers (`codex`, `copilot`) never fall back to ambient environment variables.
 - Automation controls: connect and stream-idle timeouts (`--timeout`), exponential-backoff retries on transient `429`/`5xx`/network errors (`--retries`), structured output via `--json-schema`, `--max-tokens` / `--temperature`, repeatable `--image`, `--jsonl` event streaming, `--max-turns`, and `cached_tokens` tracking.
@@ -116,17 +116,17 @@ mu --resume
 
 People often script Node-based coding agents like `pi` in headless mode to reuse Codex or Copilot OAuth subscriptions. Measured on Apple Silicon macOS against `pi 1.10.0` with the same GitHub Copilot Enterprise account, Italian dictation prompt, system prompt, and hermetic flags (no tools, no session). Runs were interleaved (`n=20` for `--version`, `n=10` for one-shot) using `/usr/bin/time -l`:
 
-| Metric | `pi` 1.10.0 | `mu` 0.1.6 |
+| Metric | `pi` 1.10.0 | `mu` 0.1.7 |
 | :--- | :---: | :---: |
-| Cold start (`--version`, median, `n=20`) | 158.8 ms | 8.4 ms (19x faster) |
+| Cold start (`--version`, median, `n=20`) | 173.4 ms | 11.0 ms (16x faster) |
 | Peak RAM (`--version`, median) | 102.3 MB | 2.8 MB (37x less) |
-| Local CPU per one-shot (mean, `n=10`) | 361 ms (Node/JS) | 5 ms (Rust, 72x less) |
-| Peak RAM per one-shot (median) | 134.8 MB | 13.7 MB (10x less) |
-| One-shot (`copilot/gpt-5.6-luna`, reasoning off, `n=10`) | 1.19 s median (1.14 to 1.25 s) | 1.07 s median (1.00 to 1.45 s, -11%) |
-| Runtime and size | Node.js and npm packages | Single binary (3.6 MB) |
+| Local CPU per one-shot (mean, `n=10`) | 368 ms (Node/JS) | <10 ms (Rust, >35x less) |
+| Peak RAM per one-shot (median) | 134.6 MB | 13.8 MB (10x less) |
+| One-shot (`copilot/gpt-5.6-luna`, reasoning off, `n=10`) | 1.15 s median (1.08 to 1.57 s) | 0.99 s median (0.94 to 1.42 s, -14%) |
+| Runtime and size | Node.js and npm packages | Single binary (3.7 MB) |
 | Hermetic isolation | 8 flags, settings next to auth | `--pipe` (`--no-tools --no-session --no-config`), isolated `auth.json` |
 
-On a single call from a terminal, the 120 ms wall-time gap is small because model generation dominates. Startup time and memory matter when host apps like Dimmela or Takku spawn `mu` repeatedly, when shell loops run calls in parallel, or inside tight containers and CI runners.
+On a single call from a terminal, the ~156 ms wall-time gap is small because model generation dominates. Startup time and memory matter when host apps like Dimmela or Takku spawn `mu` repeatedly, when shell loops run calls in parallel, or inside tight containers and CI runners.
 
 ## Optional agent loop
 

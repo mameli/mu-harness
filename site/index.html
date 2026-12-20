@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
   <title>mu, curl for your AI subscriptions and providers</title>
-  <meta name="description" content="A 3.7 MB Rust CLI for calling AI models with your own subscriptions and providers. Starts in 8.4 ms, uses 13.7 MB peak RAM, needs no daemon, and runs hermetically with --pipe.">
+  <meta name="description" content="A 3.7 MB Rust CLI for calling AI models with your own subscriptions and providers. Starts in ~11 ms, uses 13.8 MB peak RAM, needs no daemon, and runs hermetically with --pipe.">
   <link rel="icon" href="logo.svg" type="image/svg+xml">
   <link rel="preload" href="fonts/EBGaramond-Regular.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="style.css">
@@ -20,7 +20,6 @@
           <path fill="currentColor" d="M165.29 165.29 H282.65 V400 H517.36 V165.29 H634.72 V517.36 H282.65 V634.72 H165.29 Z"/>
         </svg>
         <span>mu</span>
-        <span class="brand-version">v0.1.7</span>
       </a>
 
       <nav class="site-nav" aria-label="Primary">
@@ -38,7 +37,7 @@
       <div class="hero-copy">
         <h1><code>curl</code> for your AI subscriptions and providers.</h1>
         <p class="hero-lead">
-          <code>mu</code> is a single 3.7 MB Rust binary that starts in 8.4 ms and needs no daemon.
+          <code>mu</code> is a single 3.7 MB Rust binary that starts in ~11 ms and needs no daemon.
           Call OpenAI Codex, GitHub Copilot, OpenRouter, coding plans (<code>zai</code>, <code>minimax</code>, <code>kimi</code>), or custom OpenAI- and Anthropic-compatible endpoints from shell scripts and apps like Dimmela and Takku, with low memory overhead and zero disk writes in <code>--pipe</code> mode.
         </p>
         <div class="hero-actions">
@@ -95,7 +94,7 @@
       <div class="spec-grid">
         <div class="spec-item">
           <h3>Low footprint</h3>
-          <p>Compiles to one 3.7 MB binary with no Node or Python runtime. Starts in 8.4 ms median and uses 2.8 MB RAM on <code>--version</code>, or 13.7 MB peak on a one-shot request.</p>
+          <p>Compiles to one 3.7 MB binary with no Node or Python runtime. Starts in 11.0 ms median and uses 2.8 MB RAM on <code>--version</code>, or 13.8 MB peak on a one-shot request.</p>
         </div>
         <div class="spec-item">
           <h3>Subscriptions without a daemon</h3>
@@ -128,55 +127,55 @@
 
       <div tabindex="0" role="region" aria-labelledby="bench-caption" class="table-wrapper">
         <table>
-          <caption id="bench-caption">Interleaved comparison between pi 1.10.0 and mu 0.1.6</caption>
+          <caption id="bench-caption">Interleaved comparison between pi 1.10.0 and mu</caption>
           <thead>
             <tr>
               <th scope="col">Metric</th>
               <th scope="col">pi 1.10.0</th>
-              <th scope="col">mu 0.1.6</th>
+              <th scope="col">mu</th>
             </tr>
           </thead>
           <tbody>
             <tr>
               <th scope="row">Cold start (<code>--version</code>, median)</th>
-              <td data-label="pi 1.10.0">158.8 ms</td>
-              <td data-label="mu 0.1.6"><strong>8.4 ms</strong> (19x faster)</td>
+              <td data-label="pi 1.10.0">173.4 ms</td>
+              <td data-label="mu"><strong>11.0 ms</strong> (16x faster)</td>
             </tr>
             <tr>
               <th scope="row">Peak RAM (<code>--version</code>, median)</th>
               <td data-label="pi 1.10.0">102.3 MB</td>
-              <td data-label="mu 0.1.6"><strong>2.8 MB</strong> (37x less)</td>
+              <td data-label="mu"><strong>2.8 MB</strong> (37x less)</td>
             </tr>
             <tr>
               <th scope="row">Local CPU per one-shot (mean)</th>
-              <td data-label="pi 1.10.0">361 ms (Node/JS)</td>
-              <td data-label="mu 0.1.6"><strong>5 ms</strong> (Rust, 72x less)</td>
+              <td data-label="pi 1.10.0">368 ms (Node/JS)</td>
+              <td data-label="mu"><strong>&lt;10 ms</strong> (Rust, &gt;35x less)</td>
             </tr>
             <tr>
               <th scope="row">Peak RAM per one-shot (median)</th>
-              <td data-label="pi 1.10.0">134.8 MB</td>
-              <td data-label="mu 0.1.6"><strong>13.7 MB</strong> (10x less)</td>
+              <td data-label="pi 1.10.0">134.6 MB</td>
+              <td data-label="mu"><strong>13.8 MB</strong> (10x less)</td>
             </tr>
             <tr>
               <th scope="row">One-shot (<code>copilot/gpt-5.6-luna</code>, reasoning off)</th>
-              <td data-label="pi 1.10.0">1.19 s median (1.14 to 1.25 s)</td>
-              <td data-label="mu 0.1.6"><strong>1.07 s median</strong> (1.00 to 1.45 s, -11%)</td>
+              <td data-label="pi 1.10.0">1.15 s median (1.08 to 1.57 s)</td>
+              <td data-label="mu"><strong>0.99 s median</strong> (0.94 to 1.42 s, -14%)</td>
             </tr>
             <tr>
               <th scope="row">Runtime and size</th>
               <td data-label="pi 1.10.0">Node.js and npm packages</td>
-              <td data-label="mu 0.1.6">Single binary (3.6 MB)</td>
+              <td data-label="mu">Single binary (3.7 MB)</td>
             </tr>
             <tr>
               <th scope="row">Hermetic isolation</th>
               <td data-label="pi 1.10.0">8 flags</td>
-              <td data-label="mu 0.1.6"><code>--pipe</code> (<code>--no-tools --no-session --no-config</code>)</td>
+              <td data-label="mu"><code>--pipe</code> (<code>--no-tools --no-session --no-config</code>)</td>
             </tr>
           </tbody>
         </table>
       </div>
       <p class="table-note">
-        On a single terminal call, the 120 ms gap is small because model generation dominates. Startup time and memory matter when host apps spawn <code>mu</code> repeatedly, in parallel shell loops, or inside tight containers and CI jobs.
+        On a single terminal call, the ~156 ms gap is small because model generation dominates. Startup time and memory matter when host apps spawn <code>mu</code> repeatedly, in parallel shell loops, or inside tight containers and CI jobs.
       </p>
     </section>
 
