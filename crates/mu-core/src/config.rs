@@ -1,6 +1,6 @@
 use crate::error::CoreError;
 use crate::paths;
-use crate::provider::{EndpointConfig, WireKind};
+use crate::provider::{EndpointConfig, ReasoningDialect, WireKind};
 use crate::sandbox::SandboxConfig;
 use crate::types::ReasoningLevel;
 use serde::{Deserialize, Serialize};
@@ -21,6 +21,10 @@ pub struct CustomProviderConfig {
     pub wire: WireKind,
     #[serde(default)]
     pub api_key_env: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub headers: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "ReasoningDialect::is_default")]
+    pub reasoning_dialect: ReasoningDialect,
 }
 
 fn default_true() -> bool {
@@ -112,6 +116,10 @@ pub struct Config {
     pub max_retries: Option<u32>,
     #[serde(default)]
     pub max_turns: Option<u32>,
+    #[serde(default)]
+    pub max_tokens: Option<u32>,
+    #[serde(default)]
+    pub temperature: Option<f64>,
     #[serde(default, skip_serializing_if = "SandboxConfig::is_default")]
     pub sandbox: SandboxConfig,
     #[serde(default, skip_serializing_if = "TuiConfig::is_default")]
@@ -206,13 +214,15 @@ impl Config {
             None
         };
 
+        let extra_headers = p.headers.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
         Ok(Some(EndpointConfig {
             provider_name: name.to_string(),
             base_url: p.base_url.clone(),
             wire: p.wire,
             bearer_token,
-            extra_headers: Vec::new(),
+            extra_headers,
             is_openrouter: p.base_url.contains("openrouter.ai"),
+            reasoning_dialect: p.reasoning_dialect,
         }))
     }
 }

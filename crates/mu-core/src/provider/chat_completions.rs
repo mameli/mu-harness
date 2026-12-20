@@ -1,8 +1,8 @@
 use crate::error::CoreError;
 use crate::events::Event;
 use crate::provider::{
-    AttemptError, CompletionRequest, EndpointConfig, TurnOutput, is_retryable_status,
-    parse_retry_after,
+    AttemptError, CompletionRequest, EndpointConfig, ReasoningDialect, TurnOutput,
+    is_retryable_status, parse_retry_after,
 };
 use crate::types::{Message, Role, ToolCallData, Usage};
 use futures_util::StreamExt;
@@ -24,6 +24,10 @@ struct ChatCompletionsBody<'a> {
     reasoning_effort: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     response_format: Option<WireResponseFormat<'a>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    max_tokens: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    temperature: Option<f64>,
 }
 
 #[derive(Serialize)]
@@ -139,10 +143,18 @@ pub(crate) async fn stream_chat_completions(
         })
         .collect();
 
+    let use_reasoning_object = match endpoint.reasoning_dialect {
+        ReasoningDialect::ReasoningObject => true,
+        ReasoningDialect::ReasoningEffort => false,
+        ReasoningDialect::Auto => {
+            endpoint.is_openrouter || endpoint.base_url.contains("openrouter.ai")
+        }
+    };
+
     let (reasoning, reasoning_effort) = match request.reasoning {
         Some(level) => {
             let effort = level.as_wire_effort();
-            if endpoint.is_openrouter || endpoint.base_url.contains("openrouter.ai") {
+            if use_reasoning_object {
                 (Some(OpenRouterReasoning { effort }), None)
             } else {
                 (None, Some(effort))
@@ -168,6 +180,8 @@ pub(crate) async fn stream_chat_completions(
         reasoning,
         reasoning_effort,
         response_format,
+        max_tokens: request.max_tokens,
+        temperature: request.temperature,
     };
 
     let mut req_builder = client.post(&url).json(&body);

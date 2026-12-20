@@ -1,13 +1,16 @@
+mod acp;
 mod tui;
 
 use clap::error::ErrorKind;
 use clap::{Parser, Subcommand};
 use mu_core::{
-    AgentOptions, AuthStore, Config, CoreError, EndpointConfig, Event, JsonSchemaFormat, Message,
-    ModelRef, ReasoningLevel, Role, SandboxMode, SandboxPolicy, SandboxSession, SessionHandle,
-    compact_conversation, list_models, login_codex_headless, login_codex_pkce, login_copilot,
-    resolve_builtin_openrouter_endpoint, resolve_codex_endpoint, resolve_copilot_endpoint,
-    resolve_model_fuzzy, run_agent_turn, run_bash, run_bash_with_sandbox,
+    AgentOptions, AuthStore, Config, CoreError, EndpointConfig, Event, ImageAttachment,
+    JsonSchemaFormat, Message, ModelRef, ReasoningLevel, Role, SandboxMode, SandboxPolicy,
+    SandboxSession, SessionHandle, compact_conversation, list_models_with_options,
+    load_image_for_model, login_codex_headless, login_codex_pkce, login_copilot,
+    resolve_builtin_coding_plan_endpoint, resolve_builtin_openrouter_endpoint,
+    resolve_codex_endpoint, resolve_copilot_endpoint, resolve_model_fuzzy, run_agent_turn,
+    run_agent_turn_with_images, run_bash, run_bash_with_sandbox,
 };
 use std::collections::HashSet;
 use std::io::{BufRead, IsTerminal, Read, Write};
@@ -32,31 +35,31 @@ struct Cli {
     prompt: Option<String>,
 
     /// Explicit provider/model, alias, or fuzzy query (optional :reasoning suffix)
-    #[arg(short = 'm', long = "model")]
+    #[arg(short = 'm', long = "model", global = true)]
     model: Option<String>,
 
     /// Reasoning effort: off, low, medium, high
-    #[arg(long = "reasoning")]
+    #[arg(long = "reasoning", global = true)]
     reasoning: Option<String>,
 
     /// Replace the default system prompt (prefix with @ to read from a file)
-    #[arg(long = "system-prompt")]
+    #[arg(long = "system-prompt", global = true)]
     system_prompt: Option<String>,
 
     /// Append text or @file contents to the system prompt (repeatable)
-    #[arg(long = "append-system-prompt")]
+    #[arg(long = "append-system-prompt", global = true)]
     append_system_prompt: Vec<String>,
 
     /// Disable all tools and execute a single turn
-    #[arg(long = "no-tools")]
+    #[arg(long = "no-tools", global = true)]
     no_tools: bool,
 
     /// Keep conversation strictly in memory; write no session files
-    #[arg(long = "no-session")]
+    #[arg(long = "no-session", global = true)]
     no_session: bool,
 
     /// Ignore config.toml and AGENTS.md; requires --model
-    #[arg(long = "no-config")]
+    #[arg(long = "no-config", global = true)]
     no_config: bool,
 
     /// Hermetic pipe shorthand (equivalent to --no-tools --no-session --no-config)
@@ -68,35 +71,47 @@ struct Cli {
     jsonl: bool,
 
     /// Enforce structured JSON output matching a JSON Schema (inline JSON, file path, or @file)
-    #[arg(long = "json-schema")]
+    #[arg(long = "json-schema", global = true)]
     json_schema: Option<String>,
 
     /// HTTP request and stream idle timeout in seconds (default: 120)
-    #[arg(long = "timeout")]
+    #[arg(long = "timeout", global = true)]
     timeout: Option<u64>,
 
     /// Max retries on transient HTTP/network errors (default: 2, 0 disables)
-    #[arg(long = "retries")]
+    #[arg(long = "retries", global = true)]
     retries: Option<u32>,
 
     /// Maximum model turns per prompt before stopping (must be >= 1)
-    #[arg(long = "max-turns")]
+    #[arg(long = "max-turns", global = true)]
     max_turns: Option<u32>,
 
+    /// Maximum output tokens per model response (must be >= 1)
+    #[arg(long = "max-tokens", global = true)]
+    max_tokens: Option<u32>,
+
+    /// Sampling temperature (0.0 to 2.0; omitted when unset)
+    #[arg(long = "temperature", global = true)]
+    temperature: Option<f64>,
+
+    /// Attach a local image file (PNG, JPEG, GIF, or WEBP); repeatable
+    #[arg(long = "image")]
+    images: Vec<String>,
+
     /// Override default bash tool timeout in seconds
-    #[arg(long = "bash-timeout")]
+    #[arg(long = "bash-timeout", global = true)]
     bash_timeout: Option<u64>,
 
     /// Sandbox mode for bash execution: unrestricted (default), workspace, read-only
-    #[arg(long = "sandbox")]
+    #[arg(long = "sandbox", global = true)]
     sandbox: Option<String>,
 
     /// Allow network access in workspace sandbox mode
-    #[arg(long = "network", conflicts_with = "no_network")]
+    #[arg(long = "network", conflicts_with = "no_network", global = true)]
     network: bool,
 
     /// Deny network access in workspace sandbox mode (overrides config.toml)
-    #[arg(long = "no-network", conflicts_with = "network")]
+    #[arg(long = "no-network", conflicts_with = "network", global = true)]
     no_network: bool,
 
     /// Resume the most recent session for the current working directory
@@ -135,7 +150,12 @@ enum Commands {
         /// Output as JSON
         #[arg(long = "json")]
         json: bool,
+        /// Bypass local cache and fetch fresh model lists
+        #[arg(long = "refresh")]
+        refresh: bool,
     },
+    /// Run an Agent Client Protocol (ACP) JSON-RPC 2.0 server over stdio
+    Acp,
 }
 
 #[derive(Debug, Subcommand)]
@@ -219,7 +239,7 @@ async fn resolve_model_spec(
         return Ok((model_ref, suffix_reasoning));
     }
 
-    let models = list_models(config, auth, None).await?;
+    let models = list_models_with_options(config, auth, None, false, false).await?;
     let Some(matched_id) = resolve_model_fuzzy(base, &models) else {
         return Err(CoreError::Usage(format!(
             "invalid model '{raw}' (expected <provider>/<model>, configured alias, or matching model name)"
@@ -241,6 +261,11 @@ async fn resolve_endpoint_for_model(
         return Ok(custom);
     }
 
+    if let Some(plan) = resolve_builtin_coding_plan_endpoint(&model_ref.provider, stored_key.clone())?
+    {
+        return Ok(plan);
+    }
+
     match model_ref.provider.as_str() {
         "openrouter" => resolve_builtin_openrouter_endpoint(stored_key),
         "codex" => resolve_codex_endpoint().await,
@@ -257,7 +282,80 @@ async fn run(mut cli: Cli) -> Result<(), CoreError> {
     }
 
     if let Some(cmd) = cli.command {
-        return run_subcommand(cmd, cli.no_config).await;
+        return match cmd {
+            Commands::Acp => {
+                let cfg = if cli.no_config {
+                    Config::default()
+                } else {
+                    Config::load()?
+                };
+                let max_tokens = cli.max_tokens.or(cfg.max_tokens);
+                if max_tokens == Some(0) {
+                    return Err(CoreError::Usage(
+                        "--max-tokens must be at least 1".to_string(),
+                    ));
+                }
+                let temperature = cli.temperature.or(cfg.temperature);
+                if let Some(t) = temperature
+                    && (!t.is_finite() || !(0.0..=2.0).contains(&t))
+                {
+                    return Err(CoreError::Usage(
+                        "--temperature must be between 0.0 and 2.0".to_string(),
+                    ));
+                }
+                let max_turns = cli.max_turns.or(cfg.max_turns);
+                if max_turns == Some(0) {
+                    return Err(CoreError::Usage(
+                        "--max-turns must be at least 1".to_string(),
+                    ));
+                }
+                let request_timeout_secs = cli
+                    .timeout
+                    .unwrap_or_else(|| cfg.request_timeout_secs());
+                if request_timeout_secs == 0 {
+                    return Err(CoreError::Usage(
+                        "--timeout must be at least 1 second".to_string(),
+                    ));
+                }
+                let reasoning = cli
+                    .reasoning
+                    .as_deref()
+                    .map(ReasoningLevel::from_str)
+                    .transpose()?;
+                let sandbox_mode = cli
+                    .sandbox
+                    .as_deref()
+                    .map(SandboxMode::from_str)
+                    .transpose()?;
+                let network_override = if cli.network {
+                    Some(true)
+                } else if cli.no_network {
+                    Some(false)
+                } else {
+                    None
+                };
+                acp::run_acp_server(acp::AcpDefaults {
+                    model: cli.model,
+                    reasoning,
+                    system_prompt: resolve_system_prompt(cli.system_prompt.as_deref())?,
+                    append_system_prompt: resolve_append_system_prompts(&cli.append_system_prompt)?,
+                    no_tools: cli.no_tools,
+                    no_session: cli.no_session,
+                    no_config: cli.no_config,
+                    bash_timeout_secs: cli.bash_timeout.unwrap_or_else(|| cfg.bash_timeout_secs()),
+                    request_timeout_secs,
+                    max_retries: cli.retries.unwrap_or_else(|| cfg.max_retries()),
+                    max_turns,
+                    max_tokens,
+                    temperature,
+                    json_schema: resolve_json_schema(cli.json_schema.as_deref())?,
+                    sandbox_mode,
+                    network_override,
+                })
+                .await
+            }
+            other => run_subcommand(other, cli.no_config).await,
+        };
     }
 
     let mut config = if cli.no_config {
@@ -280,7 +378,8 @@ async fn run(mut cli: Cli) -> Result<(), CoreError> {
         None => match config.default_model.clone() {
             Some(m) => m,
             None if stdin_is_tty && stdout_is_tty && !cli.repl && !cli.jsonl => {
-                let models = list_models(&config, &auth, None).await?;
+                let models =
+                    list_models_with_options(&config, &auth, None, !cli.no_config, false).await?;
                 let chosen = tui::pick_model_interactive("Select default model", &models)?;
                 config.save_default_model(&chosen)?;
                 eprintln!("saved default_model = \"{chosen}\"");
@@ -319,6 +418,20 @@ async fn run(mut cli: Cli) -> Result<(), CoreError> {
     if max_turns == Some(0) {
         return Err(CoreError::Usage(
             "--max-turns must be at least 1".to_string(),
+        ));
+    }
+    let max_tokens = cli.max_tokens.or(config.max_tokens);
+    if max_tokens == Some(0) {
+        return Err(CoreError::Usage(
+            "--max-tokens must be at least 1".to_string(),
+        ));
+    }
+    let temperature = cli.temperature.or(config.temperature);
+    if let Some(t) = temperature
+        && (!t.is_finite() || !(0.0..=2.0).contains(&t))
+    {
+        return Err(CoreError::Usage(
+            "--temperature must be between 0.0 and 2.0".to_string(),
         ));
     }
     let json_schema = resolve_json_schema(cli.json_schema.as_deref())?;
@@ -399,6 +512,8 @@ async fn run(mut cli: Cli) -> Result<(), CoreError> {
         request_timeout_secs,
         max_retries,
         max_turns,
+        max_tokens,
+        temperature,
         json_schema,
         sandbox,
     };
@@ -445,11 +560,18 @@ async fn run(mut cli: Cli) -> Result<(), CoreError> {
         } else {
             expand_at_files(&raw_prompt, &opts.cwd, opts.sandbox.as_deref())
         };
-        run_single_turn(
+        let mut attached_images = Vec::with_capacity(cli.images.len());
+        for img_path in &cli.images {
+            let loaded = load_image_for_model(img_path, &opts.cwd, opts.sandbox.as_deref())
+                .map_err(CoreError::Usage)?;
+            attached_images.push(loaded.attachment);
+        }
+        run_single_turn_with_images(
             &opts,
             &mut session_handle,
             &mut messages,
             user_prompt,
+            attached_images,
             cli.jsonl,
             !cli.no_tools,
             None,
@@ -657,7 +779,9 @@ async fn handle_slash_command(
             let chosen = match arg {
                 Some(spec) => spec.to_string(),
                 None if interactive_tty => {
-                    let models = list_models(config, &auth, None).await?;
+                    let models =
+                        list_models_with_options(config, &auth, None, !opts.no_config, false)
+                            .await?;
                     match tui::pick_model_interactive("Switch model", &models) {
                         Ok(m) => m,
                         Err(CoreError::Interrupted) => return Ok(SlashOutcome::Handled),
@@ -904,6 +1028,29 @@ async fn run_single_turn(
     show_agent_stderr: bool,
     tui_spinner: Option<bool>,
 ) -> Result<mu_core::Usage, CoreError> {
+    run_single_turn_with_images(
+        opts,
+        session_handle,
+        messages,
+        user_prompt,
+        Vec::new(),
+        jsonl,
+        show_agent_stderr,
+        tui_spinner,
+    )
+    .await
+}
+
+async fn run_single_turn_with_images(
+    opts: &AgentOptions,
+    session_handle: &mut Option<SessionHandle>,
+    messages: &mut Vec<Message>,
+    user_prompt: String,
+    images: Vec<ImageAttachment>,
+    jsonl: bool,
+    show_agent_stderr: bool,
+    tui_spinner: Option<bool>,
+) -> Result<mu_core::Usage, CoreError> {
     let before_len = messages.len();
     let (tx, rx) = mpsc::unbounded_channel::<Event>();
 
@@ -978,7 +1125,13 @@ async fn run_single_turn(
     };
 
     let result = tokio::select! {
-        res = run_agent_turn(opts, messages, user_prompt, &tx) => res,
+        res = async {
+            if images.is_empty() {
+                run_agent_turn(opts, messages, user_prompt, &tx).await
+            } else {
+                run_agent_turn_with_images(opts, messages, user_prompt, images, &tx).await
+            }
+        } => res,
         _ = tokio::signal::ctrl_c() => Err(CoreError::Interrupted),
     };
 
@@ -1234,14 +1387,25 @@ async fn run_subcommand(cmd: Commands, no_config: bool) -> Result<(), CoreError>
                 Ok(())
             }
         },
-        Commands::Models { provider, json } => {
+        Commands::Models {
+            provider,
+            json,
+            refresh,
+        } => {
             let config = if no_config {
                 Config::default()
             } else {
                 Config::load()?
             };
             let auth = AuthStore::load()?;
-            let models = list_models(&config, &auth, provider.as_deref()).await?;
+            let models = list_models_with_options(
+                &config,
+                &auth,
+                provider.as_deref(),
+                !no_config,
+                refresh,
+            )
+            .await?;
             if json {
                 let rendered = serde_json::to_string_pretty(&models)
                     .map_err(|e| CoreError::Io(e.to_string()))?;
@@ -1253,6 +1417,7 @@ async fn run_subcommand(cmd: Commands, no_config: bool) -> Result<(), CoreError>
             }
             Ok(())
         }
+        Commands::Acp => unreachable!("handled before run_subcommand"),
     }
 }
 

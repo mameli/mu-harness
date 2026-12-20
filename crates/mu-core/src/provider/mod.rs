@@ -1,3 +1,4 @@
+pub mod anthropic_messages;
 pub mod chat_completions;
 pub mod responses;
 
@@ -15,6 +16,22 @@ use tokio::sync::mpsc;
 pub enum WireKind {
     OpenaiChatCompletions,
     OpenaiResponses,
+    AnthropicMessages,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ReasoningDialect {
+    #[default]
+    Auto,
+    ReasoningEffort,
+    ReasoningObject,
+}
+
+impl ReasoningDialect {
+    pub fn is_default(&self) -> bool {
+        matches!(self, Self::Auto)
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -25,6 +42,7 @@ pub struct EndpointConfig {
     pub bearer_token: Option<String>,
     pub extra_headers: Vec<(String, String)>,
     pub is_openrouter: bool,
+    pub reasoning_dialect: ReasoningDialect,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -34,6 +52,8 @@ pub struct CompletionRequest<'a> {
     pub tools: &'a [ToolDefinition],
     pub reasoning: Option<ReasoningLevel>,
     pub json_schema: Option<&'a JsonSchemaFormat>,
+    pub max_tokens: Option<u32>,
+    pub temperature: Option<f64>,
     pub request_timeout: Duration,
     pub max_retries: u32,
 }
@@ -120,6 +140,10 @@ pub async fn stream_completion(
             WireKind::OpenaiResponses => {
                 responses::stream_responses(client, endpoint, request, events).await
             }
+            WireKind::AnthropicMessages => {
+                anthropic_messages::stream_anthropic_messages(client, endpoint, request, events)
+                    .await
+            }
         };
 
         match res {
@@ -161,5 +185,81 @@ pub fn resolve_builtin_openrouter_endpoint(
         bearer_token: Some(api_key),
         extra_headers: Vec::new(),
         is_openrouter: true,
+        reasoning_dialect: ReasoningDialect::ReasoningObject,
     })
+}
+
+pub struct BuiltinCodingPlanProvider {
+    pub name: &'static str,
+    pub base_url_env: &'static str,
+    pub default_base_url: &'static str,
+    pub api_key_env: &'static str,
+    pub wire: WireKind,
+    pub display_name: &'static str,
+}
+
+pub const BUILTIN_CODING_PLANS: &[BuiltinCodingPlanProvider] = &[
+    BuiltinCodingPlanProvider {
+        name: "zai",
+        base_url_env: "MU_ZAI_BASE_URL",
+        default_base_url: "https://api.z.ai/api/coding/paas/v4",
+        api_key_env: "ZAI_API_KEY",
+        wire: WireKind::OpenaiChatCompletions,
+        display_name: "Z.ai Coding Plan",
+    },
+    BuiltinCodingPlanProvider {
+        name: "minimax",
+        base_url_env: "MU_MINIMAX_BASE_URL",
+        default_base_url: "https://api.minimax.io/anthropic",
+        api_key_env: "MINIMAX_API_KEY",
+        wire: WireKind::AnthropicMessages,
+        display_name: "MiniMax Coding Plan",
+    },
+    BuiltinCodingPlanProvider {
+        name: "kimi",
+        base_url_env: "MU_KIMI_BASE_URL",
+        default_base_url: "https://api.kimi.com/coding",
+        api_key_env: "KIMI_API_KEY",
+        wire: WireKind::AnthropicMessages,
+        display_name: "Kimi Code",
+    },
+];
+
+pub fn find_builtin_coding_plan(name: &str) -> Option<&'static BuiltinCodingPlanProvider> {
+    BUILTIN_CODING_PLANS.iter().find(|p| p.name == name)
+}
+
+pub fn resolve_builtin_coding_plan_endpoint(
+    name: &str,
+    stored_api_key: Option<String>,
+) -> Result<Option<EndpointConfig>, CoreError> {
+    let Some(spec) = find_builtin_coding_plan(name) else {
+        return Ok(None);
+    };
+    let base_url = std::env::var(spec.base_url_env)
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| spec.default_base_url.to_string());
+    let api_key = stored_api_key
+        .or_else(|| {
+            std::env::var(spec.api_key_env)
+                .ok()
+                .filter(|s| !s.trim().is_empty())
+        })
+        .ok_or_else(|| {
+            CoreError::Auth(format!(
+                "missing {} API key (set {} or run `mu auth login {}`)",
+                spec.display_name, spec.api_key_env, spec.name
+            ))
+        })?;
+
+    Ok(Some(EndpointConfig {
+        provider_name: spec.name.to_string(),
+        base_url,
+        wire: spec.wire,
+        bearer_token: Some(api_key),
+        extra_headers: Vec::new(),
+        is_openrouter: false,
+        reasoning_dialect: ReasoningDialect::Auto,
+    }))
 }

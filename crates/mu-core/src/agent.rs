@@ -38,6 +38,8 @@ pub struct AgentOptions {
     pub request_timeout_secs: u64,
     pub max_retries: u32,
     pub max_turns: Option<u32>,
+    pub max_tokens: Option<u32>,
+    pub temperature: Option<f64>,
     pub json_schema: Option<JsonSchemaFormat>,
     pub sandbox: Option<Arc<SandboxSession>>,
 }
@@ -128,6 +130,44 @@ pub async fn run_agent_turn(
     user_prompt: String,
     events: &mpsc::UnboundedSender<Event>,
 ) -> Result<Usage, CoreError> {
+    run_agent_turn_with_cancel(opts, messages, user_prompt, Vec::new(), None, events).await
+}
+
+pub async fn run_agent_turn_with_images(
+    opts: &AgentOptions,
+    messages: &mut Vec<Message>,
+    user_prompt: String,
+    images: Vec<ImageAttachment>,
+    events: &mpsc::UnboundedSender<Event>,
+) -> Result<Usage, CoreError> {
+    run_agent_turn_with_cancel(opts, messages, user_prompt, images, None, events).await
+}
+
+async fn wait_for_cancel(cancel: &mut Option<&mut tokio::sync::watch::Receiver<bool>>) {
+    match cancel {
+        Some(rx) => {
+            if *rx.borrow() {
+                return;
+            }
+            while rx.changed().await.is_ok() {
+                if *rx.borrow() {
+                    return;
+                }
+            }
+            std::future::pending::<()>().await;
+        }
+        None => std::future::pending::<()>().await,
+    }
+}
+
+pub async fn run_agent_turn_with_cancel(
+    opts: &AgentOptions,
+    messages: &mut Vec<Message>,
+    user_prompt: String,
+    images: Vec<ImageAttachment>,
+    mut cancel: Option<&mut tokio::sync::watch::Receiver<bool>>,
+    events: &mpsc::UnboundedSender<Event>,
+) -> Result<Usage, CoreError> {
     let client = shared_http_client()?;
 
     if messages.is_empty()
@@ -149,7 +189,11 @@ pub async fn run_agent_turn(
         msg.reasoning_content = None;
     }
 
-    messages.push(Message::user(user_prompt));
+    if images.is_empty() {
+        messages.push(Message::user(user_prompt));
+    } else {
+        messages.push(Message::user_with_images(user_prompt, images));
+    }
 
     let started = Instant::now();
     let tools = if opts.no_tools {
@@ -164,6 +208,10 @@ pub async fn run_agent_turn(
     let request_timeout = Duration::from_secs(opts.request_timeout_secs.max(1));
 
     loop {
+        if cancel.as_deref().is_some_and(|rx| *rx.borrow()) {
+            return Err(CoreError::Interrupted);
+        }
+
         turn += 1;
         let request = CompletionRequest {
             model: &opts.model,
@@ -171,11 +219,16 @@ pub async fn run_agent_turn(
             tools: &tools,
             reasoning: opts.reasoning,
             json_schema: opts.json_schema.as_ref(),
+            max_tokens: opts.max_tokens,
+            temperature: opts.temperature,
             request_timeout,
             max_retries: opts.max_retries,
         };
 
-        let output = stream_completion(client, &opts.endpoint, &request, events).await?;
+        let output = tokio::select! {
+            res = stream_completion(client, &opts.endpoint, &request, events) => res?,
+            _ = wait_for_cancel(&mut cancel) => return Err(CoreError::Interrupted),
+        };
         total_usage.input_tokens = output.usage.input_tokens;
         total_usage.output_tokens += output.usage.output_tokens;
         total_usage.cached_tokens = output.usage.cached_tokens;
@@ -210,7 +263,17 @@ pub async fn run_agent_turn(
         }
 
         let mut pending_images: Vec<ImageAttachment> = Vec::new();
-        for tc in &output.tool_calls {
+        for (idx, tc) in output.tool_calls.iter().enumerate() {
+            if cancel.as_deref().is_some_and(|rx| *rx.borrow()) {
+                for remaining in &output.tool_calls[idx..] {
+                    messages.push(Message::tool_result(
+                        remaining.id.clone(),
+                        "error: cancelled by client",
+                    ));
+                }
+                return Err(CoreError::Interrupted);
+            }
+
             let _ = events.send(Event::ToolCall {
                 id: tc.id.clone(),
                 name: tc.name.clone(),
@@ -229,9 +292,30 @@ pub async fn run_agent_turn(
                     .and_then(|v| v.as_u64())
                     .unwrap_or(opts.bash_timeout_secs);
 
-                let res = match opts.sandbox.as_deref() {
-                    Some(sb) => run_bash_with_sandbox(cmd_str, &opts.cwd, timeout, sb).await,
-                    None => run_bash(cmd_str, &opts.cwd, timeout).await,
+                let bash_fut = async {
+                    match opts.sandbox.as_deref() {
+                        Some(sb) => run_bash_with_sandbox(cmd_str, &opts.cwd, timeout, sb).await,
+                        None => run_bash(cmd_str, &opts.cwd, timeout).await,
+                    }
+                };
+                let res = tokio::select! {
+                    r = bash_fut => r,
+                    _ = wait_for_cancel(&mut cancel) => {
+                        let _ = events.send(Event::ToolResult {
+                            id: tc.id.clone(),
+                            exit_code: 130,
+                            duration_ms: 0,
+                            output_preview: "cancelled by client".to_string(),
+                            spilled_path: None,
+                        });
+                        for remaining in &output.tool_calls[idx..] {
+                            messages.push(Message::tool_result(
+                                remaining.id.clone(),
+                                "error: cancelled by client",
+                            ));
+                        }
+                        return Err(CoreError::Interrupted);
+                    }
                 };
                 let _ = events.send(Event::ToolResult {
                     id: tc.id.clone(),
@@ -412,6 +496,8 @@ pub async fn compact_conversation(
         tools: &[],
         reasoning: opts.reasoning,
         json_schema: None,
+        max_tokens: opts.max_tokens,
+        temperature: opts.temperature,
         request_timeout: Duration::from_secs(opts.request_timeout_secs.max(1)),
         max_retries: opts.max_retries,
     };

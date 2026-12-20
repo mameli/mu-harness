@@ -213,6 +213,7 @@ pub struct TestEnv {
     pub home: PathBuf,
     pub xdg_config: PathBuf,
     pub xdg_data: PathBuf,
+    pub xdg_cache: PathBuf,
     pub cwd: PathBuf,
 }
 
@@ -222,16 +223,19 @@ impl TestEnv {
         let home = root.path().join("home");
         let xdg_config = root.path().join("config");
         let xdg_data = root.path().join("data");
+        let xdg_cache = root.path().join("cache");
         let cwd = root.path().join("cwd");
         std::fs::create_dir_all(&home).unwrap();
         std::fs::create_dir_all(&xdg_config).unwrap();
         std::fs::create_dir_all(&xdg_data).unwrap();
+        std::fs::create_dir_all(&xdg_cache).unwrap();
         std::fs::create_dir_all(&cwd).unwrap();
         Self {
             _root: root,
             home,
             xdg_config,
             xdg_data,
+            xdg_cache,
             cwd,
         }
     }
@@ -243,10 +247,17 @@ impl TestEnv {
             .env("HOME", &self.home)
             .env("XDG_CONFIG_HOME", &self.xdg_config)
             .env("XDG_DATA_HOME", &self.xdg_data)
+            .env("XDG_CACHE_HOME", &self.xdg_cache)
             .env_remove("OPENROUTER_API_KEY")
             .env_remove("OPENAI_API_KEY")
             .env_remove("GITHUB_TOKEN")
-            .env_remove("MU_OPENROUTER_BASE_URL");
+            .env_remove("ZAI_API_KEY")
+            .env_remove("MINIMAX_API_KEY")
+            .env_remove("KIMI_API_KEY")
+            .env_remove("MU_OPENROUTER_BASE_URL")
+            .env_remove("MU_ZAI_BASE_URL")
+            .env_remove("MU_MINIMAX_BASE_URL")
+            .env_remove("MU_KIMI_BASE_URL");
         cmd
     }
 }

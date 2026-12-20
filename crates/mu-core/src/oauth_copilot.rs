@@ -1,6 +1,6 @@
 use crate::auth::{AuthEntry, AuthStore, now_unix_secs};
 use crate::error::CoreError;
-use crate::provider::{EndpointConfig, WireKind};
+use crate::provider::{EndpointConfig, ReasoningDialect, WireKind};
 use serde::Deserialize;
 use serde_json::json;
 use std::time::Duration;
@@ -419,5 +419,6 @@ fn build_copilot_endpoint(
         bearer_token: Some(token),
         extra_headers: copilot_extra_headers(),
         is_openrouter: false,
+        reasoning_dialect: ReasoningDialect::Auto,
     }
 }

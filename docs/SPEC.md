@@ -93,6 +93,9 @@ mu models [--provider <name>] [--json]
 | `--continue` | Resumes the most recent session for the current working directory (ignored with `--no-session`). |
 | `--session <ID\|PATH>` | Resumes or creates a specific JSONL session file (ignored with `--no-session`). |
 | `--jsonl` | Emits one JSON-serialized `Event` per line to `stdout` instead of rendered text. |
+| `--max-tokens <N>` | Caps output tokens per model response (`>= 1`; omitted when unset). |
+| `--temperature <F>` | Sampling temperature (`0.0` to `2.0`; omitted when unset or when Anthropic extended thinking is active). |
+| `--image <PATH>` | Repeatable local image attachment (`PNG`, `JPEG`, `GIF`, `WEBP`) for one-shot and `--pipe` calls. |
 | `--bash-timeout <SECS>` | Overrides the default `bash` tool timeout (default: `60`). |
 | `--sandbox <MODE>` | Sandbox mode for `bash` execution: `unrestricted` (default), `workspace`, or `read-only`. |
 | `--network` / `--no-network` | Enables or disables network access inside `workspace` sandbox mode (overrides `config.toml`). |
@@ -154,7 +157,10 @@ pub enum Event {
 | `codex` | OpenAI OAuth (PKCE localhost + `--device` / paste fallback) | `openai-responses` | Uses ChatGPT/Codex backend subscription |
 | `copilot` | GitHub OAuth Device Flow | `openai-chat-completions` | Exchanges GitHub OAuth token for short-lived Copilot session token |
 | `openrouter` | API key (`auth.json` or `OPENROUTER_API_KEY`) | `openai-chat-completions` | Multi-model API gateway |
-| `<custom>` | Optional API key (`auth.json` or configured `api_key_env`) | `openai-chat-completions` | Ollama, MLX, llama.cpp, Mistral, Groq, etc. via `config.toml` |
+| `zai` | API key (`auth.json` or `ZAI_API_KEY`) | `openai-chat-completions` | Z.ai Coding Plan (`MU_ZAI_BASE_URL` override) |
+| `minimax` | API key (`auth.json` or `MINIMAX_API_KEY`) | `anthropic-messages` | MiniMax Coding Plan (`MU_MINIMAX_BASE_URL` override) |
+| `kimi` | API key (`auth.json` or `KIMI_API_KEY`) | `anthropic-messages` | Kimi Code (`MU_KIMI_BASE_URL` override) |
+| `<custom>` | Optional API key (`auth.json` or configured `api_key_env`) | `openai-chat-completions` / `openai-responses` / `anthropic-messages` | Ollama, MLX, llama.cpp, Mistral, Groq, etc. via `config.toml` (supports `headers` and `reasoning_dialect`) |
 
 ### 5.2 Isolated `auth.json`
 

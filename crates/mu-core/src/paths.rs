@@ -43,3 +43,18 @@ pub fn sessions_dir() -> Result<PathBuf, CoreError> {
 pub fn history_file_path() -> Result<PathBuf, CoreError> {
     Ok(data_dir()?.join("history.jsonl"))
 }
+
+pub fn cache_dir() -> Result<PathBuf, CoreError> {
+    if let Ok(xdg) = std::env::var("XDG_CACHE_HOME")
+        && !xdg.trim().is_empty()
+    {
+        return Ok(PathBuf::from(xdg).join(APP_DIR_NAME));
+    }
+    let home = std::env::var("HOME")
+        .map_err(|_| CoreError::Io("HOME environment variable is not set".to_string()))?;
+    Ok(PathBuf::from(home).join(".cache").join(APP_DIR_NAME))
+}
+
+pub fn models_cache_path() -> Result<PathBuf, CoreError> {
+    Ok(cache_dir()?.join("models-cache.json"))
+}

@@ -1,6 +1,6 @@
 use crate::auth::{AuthEntry, AuthStore, now_unix_secs};
 use crate::error::CoreError;
-use crate::provider::{EndpointConfig, WireKind};
+use crate::provider::{EndpointConfig, ReasoningDialect, WireKind};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde::Deserialize;
@@ -354,6 +354,7 @@ fn build_codex_endpoint(access_token: String, account_id: Option<String>) -> End
         bearer_token: Some(access_token),
         extra_headers,
         is_openrouter: false,
+        reasoning_dialect: ReasoningDialect::Auto,
     }
 }
 

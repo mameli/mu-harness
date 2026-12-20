@@ -155,7 +155,7 @@ impl AuthStore {
 
     pub fn status_list(&self) -> Vec<ProviderAuthStatus> {
         let mut seen = BTreeMap::new();
-        for builtin in ["codex", "copilot", "openrouter"] {
+        for builtin in ["codex", "copilot", "openrouter", "zai", "minimax", "kimi"] {
             let (signed_in, auth_type, expires_at) = match self.providers.get(builtin) {
                 Some(AuthEntry::Oauth { expires_at, .. }) => {
                     (true, "oauth".to_string(), Some(*expires_at))
@@ -173,8 +173,13 @@ impl AuthStore {
                 ),
                 Some(AuthEntry::ApiKey { .. }) => (true, "api_key".to_string(), None),
                 None => {
-                    if builtin == "openrouter"
-                        && std::env::var("OPENROUTER_API_KEY")
+                    let env_name = match builtin {
+                        "openrouter" => Some("OPENROUTER_API_KEY"),
+                        other => crate::provider::find_builtin_coding_plan(other)
+                            .map(|spec| spec.api_key_env),
+                    };
+                    if let Some(env_var) = env_name
+                        && std::env::var(env_var)
                             .ok()
                             .is_some_and(|v| !v.trim().is_empty())
                     {

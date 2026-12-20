@@ -15,7 +15,8 @@ What it focuses on:
 - Fast cold start (8.4 ms median) and low memory (2.8 MB on `--version`, 13.7 MB peak on a one-shot call) with no Node or Python runtime.
 - Hermetic pipe mode (`--pipe`), shorthand for `--no-tools --no-session --no-config`. Only the model response goes to `stdout`, with zero disk writes.
 - Isolated credentials in `~/.config/mu-harness/auth.json` (`0600`). OAuth providers (`codex`, `copilot`) never fall back to ambient environment variables.
-- Automation controls: connect and stream-idle timeouts (`--timeout`), exponential-backoff retries on transient `429`/`5xx`/network errors (`--retries`), structured output via `--json-schema`, `--jsonl` event streaming, `--max-turns`, and `cached_tokens` tracking.
+- Automation controls: connect and stream-idle timeouts (`--timeout`), exponential-backoff retries on transient `429`/`5xx`/network errors (`--retries`), structured output via `--json-schema`, `--max-tokens` / `--temperature`, repeatable `--image`, `--jsonl` event streaming, `--max-turns`, and `cached_tokens` tracking.
+- Third-party coding plans and custom providers: built-in presets for `zai`, `minimax`, and `kimi` alongside `codex`, `copilot`, and `openrouter`; `anthropic-messages` wire adapter (API-key / coding-plan endpoints only); custom `headers` and `reasoning_dialect` in `config.toml`; and an optional `mu acp` JSON-RPC 2.0 server over `stdio`.
 
 `mu` also includes a basic `bash` + `view_image` agent loop, optional OS sandboxing (`sandbox-exec` / `bwrap`), an inline terminal UI, and append-only JSONL sessions. There are no file-editing tools (`read`/`edit`/`patch`), no plugin runtime, and no MCP client. For daily coding or multi-file refactors, use [Pi](https://pi.dev/), Claude Code, or Codex.
 
@@ -60,6 +61,15 @@ cat notes.txt | mu --pipe -p "Extract action items" \
 mu auth status --json
 mu auth print-token copilot
 mu models --json
+mu models --refresh --json
+
+# Image attachments in hermetic pipe mode, plus token/temperature guardrails
+mu --pipe -p "Summarize this screenshot" \
+  --model openrouter/openai/gpt-4.1-mini \
+  --image shot.png --max-tokens 512 --temperature 0
+
+# Optional Agent Client Protocol (ACP) server over stdio
+mu acp --sandbox workspace
 ```
 
 You can store defaults, model aliases, and custom OpenAI-compatible endpoints (Ollama, MLX, llama.cpp, Groq) in `~/.config/mu-harness/config.toml`:
@@ -74,6 +84,20 @@ smart = "copilot/claude-sonnet-5.5:high"
 [providers.ollama]
 base_url = "http://127.0.0.1:11434/v1"
 wire = "openai-chat-completions"
+
+[providers.custom_gw]
+base_url = "https://gateway.example/v1"
+wire = "openai-chat-completions"
+api_key_env = "CUSTOM_GW_KEY"
+reasoning_dialect = "reasoning-object"
+
+[providers.custom_gw.headers]
+X-Custom-Client = "mu"
+
+[providers.coding_plan]
+base_url = "https://api.minimax.io/anthropic"
+wire = "anthropic-messages"
+api_key_env = "MINIMAX_API_KEY"
 ```
 
 When you want the optional built-in loop or inline UI:

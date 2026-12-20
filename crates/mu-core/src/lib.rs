@@ -14,7 +14,10 @@ pub mod session;
 pub mod shell;
 pub mod types;
 
-pub use agent::{AgentOptions, build_system_prompt, compact_conversation, run_agent_turn};
+pub use agent::{
+    AgentOptions, build_system_prompt, compact_conversation, run_agent_turn,
+    run_agent_turn_with_cancel, run_agent_turn_with_images,
+};
 pub use auth::{AuthEntry, AuthStore, ProviderAuthStatus, now_unix_secs};
 pub use config::{
     Config, CustomProviderConfig, DEFAULT_BASH_TIMEOUT_SECS, DEFAULT_MAX_RETRIES,
@@ -22,10 +25,16 @@ pub use config::{
 };
 pub use error::CoreError;
 pub use events::Event;
-pub use models::{ModelInfo, list_models, resolve_model_fuzzy};
+pub use models::{
+    MODELS_CACHE_TTL_SECS, ModelInfo, list_models, list_models_with_options, resolve_model_fuzzy,
+};
 pub use oauth_codex::{login_codex_headless, login_codex_pkce, resolve_codex_endpoint};
 pub use oauth_copilot::{login_copilot, resolve_copilot_endpoint};
-pub use provider::{EndpointConfig, WireKind, resolve_builtin_openrouter_endpoint};
+pub use provider::{
+    BUILTIN_CODING_PLANS, BuiltinCodingPlanProvider, EndpointConfig, ReasoningDialect, WireKind,
+    find_builtin_coding_plan, resolve_builtin_coding_plan_endpoint,
+    resolve_builtin_openrouter_endpoint,
+};
 pub use sandbox::{SandboxConfig, SandboxMode, SandboxPolicy, SandboxSession};
 pub use session::{SessionHandle, SessionRecord, SessionSummary};
 pub use shell::{

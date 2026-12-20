@@ -1,13 +1,81 @@
-use crate::auth::AuthStore;
+use crate::auth::{AuthStore, now_unix_secs};
 use crate::config::Config;
 use crate::error::CoreError;
 use crate::oauth_codex::resolve_codex_endpoint;
 use crate::oauth_copilot::resolve_copilot_endpoint;
+use crate::paths;
+use crate::provider::BUILTIN_CODING_PLANS;
 use futures_util::future::join_all;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::BTreeMap;
 use std::future::Future;
 use std::pin::Pin;
+
+/// Default TTL for cached model discovery results (5 minutes).
+pub const MODELS_CACHE_TTL_SECS: u64 = 300;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct ModelsCacheEntry {
+    fetched_at: u64,
+    models: Vec<ModelInfo>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct ModelsCache {
+    version: u32,
+    #[serde(default)]
+    providers: BTreeMap<String, ModelsCacheEntry>,
+}
+
+impl Default for ModelsCache {
+    fn default() -> Self {
+        Self {
+            version: 1,
+            providers: BTreeMap::new(),
+        }
+    }
+}
+
+impl ModelsCache {
+    fn load() -> Self {
+        let Ok(path) = paths::models_cache_path() else {
+            return Self::default();
+        };
+        let Ok(raw) = std::fs::read_to_string(path) else {
+            return Self::default();
+        };
+        serde_json::from_str(&raw).unwrap_or_default()
+    }
+
+    fn save(&self) {
+        let Ok(dir) = paths::cache_dir() else {
+            return;
+        };
+        let Ok(path) = paths::models_cache_path() else {
+            return;
+        };
+        if std::fs::create_dir_all(&dir).is_err() {
+            return;
+        }
+        let Ok(raw) = serde_json::to_string(self) else {
+            return;
+        };
+        let tmp = dir.join(format!("models-cache.json.tmp.{}", std::process::id()));
+        if std::fs::write(&tmp, raw).is_ok() {
+            let _ = std::fs::rename(&tmp, &path);
+        }
+    }
+
+    fn get_fresh(&self, key: &str, now: u64) -> Option<Vec<ModelInfo>> {
+        let entry = self.providers.get(key)?;
+        if now.saturating_sub(entry.fetched_at) < MODELS_CACHE_TTL_SECS {
+            Some(entry.models.clone())
+        } else {
+            None
+        }
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ModelInfo {
@@ -28,6 +96,8 @@ impl ModelInfo {
 
 pub fn static_codex_models() -> Vec<ModelInfo> {
     [
+        "gpt-5.6-luna",
+        "gpt-5.5",
         "gpt-5.4",
         "gpt-5.4-mini",
         "gpt-5.3-codex",
@@ -41,9 +111,11 @@ pub fn static_codex_models() -> Vec<ModelInfo> {
 
 pub fn static_copilot_models() -> Vec<ModelInfo> {
     [
+        "gpt-5.6-luna",
+        "gpt-5-mini",
         "gpt-4.1",
         "gpt-4o",
-        "gpt-5-mini",
+        "claude-sonnet-5.5",
         "claude-sonnet-4",
         "gemini-2.5-pro",
     ]
@@ -52,67 +124,172 @@ pub fn static_copilot_models() -> Vec<ModelInfo> {
     .collect()
 }
 
+pub fn static_coding_plan_models(provider: &str) -> Vec<ModelInfo> {
+    let models: &[&str] = match provider {
+        "zai" => &["glm-5", "glm-4.7", "glm-4.6"],
+        "minimax" => &["MiniMax-M4", "MiniMax-M3", "MiniMax-M2.5"],
+        "kimi" => &["kimi-for-coding", "kimi-k2.5"],
+        _ => &[],
+    };
+    models
+        .iter()
+        .map(|m| ModelInfo::new(provider, m))
+        .collect()
+}
+
 pub async fn list_models(
     config: &Config,
     auth: &AuthStore,
     provider_filter: Option<&str>,
 ) -> Result<Vec<ModelInfo>, CoreError> {
+    list_models_with_options(config, auth, provider_filter, false, false).await
+}
+
+pub async fn list_models_with_options(
+    config: &Config,
+    auth: &AuthStore,
+    provider_filter: Option<&str>,
+    use_cache: bool,
+    force_refresh: bool,
+) -> Result<Vec<ModelInfo>, CoreError> {
+    let now = now_unix_secs();
+    let mut cache = if use_cache {
+        ModelsCache::load()
+    } else {
+        ModelsCache::default()
+    };
+    let mut cache_dirty = false;
+
+    let cached_or_fetch = |cache: &ModelsCache, key: &str| -> Option<Vec<ModelInfo>> {
+        if use_cache && !force_refresh {
+            cache.get_fresh(key, now)
+        } else {
+            None
+        }
+    };
+
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(5))
         .build()
         .map_err(|e| CoreError::Network(format!("failed to initialize HTTP client: {e}")))?;
 
     let include = |name: &str| provider_filter.is_none_or(|f| f == name);
-    let mut tasks: Vec<Pin<Box<dyn Future<Output = Vec<ModelInfo>> + '_>>> = Vec::new();
+    type ModelFetchTask<'a> = Pin<Box<dyn Future<Output = (String, Vec<ModelInfo>, bool)> + 'a>>;
+    let mut tasks: Vec<ModelFetchTask<'_>> = Vec::new();
 
     if include("codex") && auth.providers.contains_key("codex") {
-        let client_ref = &client;
-        tasks.push(Box::pin(async move {
-            let fetched = match resolve_codex_endpoint().await {
-                Ok(ep) => fetch_codex_models(client_ref, &ep).await.ok(),
-                Err(_) => None,
-            };
-            match fetched {
-                Some(models) if !models.is_empty() => models,
-                _ => static_codex_models(),
-            }
-        }));
+        let key = "codex".to_string();
+        if let Some(hit) = cached_or_fetch(&cache, &key) {
+            tasks.push(Box::pin(async move { (key, hit, false) }));
+        } else {
+            let client_ref = &client;
+            tasks.push(Box::pin(async move {
+                let fetched = match resolve_codex_endpoint().await {
+                    Ok(ep) => fetch_codex_models(client_ref, &ep).await.ok(),
+                    Err(_) => None,
+                };
+                match fetched {
+                    Some(models) if !models.is_empty() => (key, models, true),
+                    _ => (key, static_codex_models(), false),
+                }
+            }));
+        }
     }
 
     if include("copilot") && auth.providers.contains_key("copilot") {
-        let client_ref = &client;
-        tasks.push(Box::pin(async move {
-            let fetched = match resolve_copilot_endpoint(None).await {
-                Ok(ep) => fetch_copilot_models(client_ref, &ep).await.ok(),
-                Err(_) => None,
-            };
-            match fetched {
-                Some(models) if !models.is_empty() => models,
-                _ => static_copilot_models(),
-            }
-        }));
+        let key = "copilot".to_string();
+        if let Some(hit) = cached_or_fetch(&cache, &key) {
+            tasks.push(Box::pin(async move { (key, hit, false) }));
+        } else {
+            let client_ref = &client;
+            tasks.push(Box::pin(async move {
+                let fetched = match resolve_copilot_endpoint(None).await {
+                    Ok(ep) => fetch_copilot_models(client_ref, &ep).await.ok(),
+                    Err(_) => None,
+                };
+                match fetched {
+                    Some(models) if !models.is_empty() => (key, models, true),
+                    _ => (key, static_copilot_models(), false),
+                }
+            }));
+        }
     }
 
     if include("openrouter") {
-        let key = auth.get_api_key("openrouter").or_else(|| {
+        let api_key = auth.get_api_key("openrouter").or_else(|| {
             std::env::var("OPENROUTER_API_KEY")
                 .ok()
                 .filter(|s| !s.trim().is_empty())
         });
-        if let Some(api_key) = key {
+        if let Some(api_key) = api_key {
             let base = std::env::var("MU_OPENROUTER_BASE_URL")
                 .unwrap_or_else(|_| "https://openrouter.ai/api/v1".to_string());
+            let cache_key = format!("openrouter@{base}");
+            if let Some(hit) = cached_or_fetch(&cache, &cache_key) {
+                tasks.push(Box::pin(async move { (cache_key, hit, false) }));
+            } else {
+                let client_ref = &client;
+                tasks.push(Box::pin(async move {
+                    let models = fetch_openai_models(client_ref, &base, Some(&api_key), "openrouter")
+                        .await
+                        .unwrap_or_default();
+                    let should_cache = !models.is_empty();
+                    (cache_key, models, should_cache)
+                }));
+            }
+        }
+    }
+
+    for spec in BUILTIN_CODING_PLANS {
+        if !include(spec.name) || config.providers.contains_key(spec.name) {
+            continue;
+        }
+        let has_key = auth.get_api_key(spec.name).is_some()
+            || std::env::var(spec.api_key_env)
+                .ok()
+                .is_some_and(|s| !s.trim().is_empty());
+        if !has_key {
+            continue;
+        }
+        let base = std::env::var(spec.base_url_env)
+            .ok()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| spec.default_base_url.to_string());
+        let api_key = auth.get_api_key(spec.name).or_else(|| {
+            std::env::var(spec.api_key_env)
+                .ok()
+                .filter(|s| !s.trim().is_empty())
+        });
+        let cache_key = format!("{}@{base}", spec.name);
+        if let Some(hit) = cached_or_fetch(&cache, &cache_key) {
+            tasks.push(Box::pin(async move { (cache_key, hit, false) }));
+        } else {
             let client_ref = &client;
+            let provider_name = spec.name;
+            let wire = spec.wire;
             tasks.push(Box::pin(async move {
-                fetch_openai_models(client_ref, &base, Some(&api_key), "openrouter")
-                    .await
-                    .unwrap_or_default()
+                let fetched = if wire == crate::provider::WireKind::OpenaiChatCompletions {
+                    fetch_openai_models(client_ref, &base, api_key.as_deref(), provider_name)
+                        .await
+                        .ok()
+                } else {
+                    None
+                };
+                match fetched {
+                    Some(models) if !models.is_empty() => (cache_key, models, true),
+                    _ => (cache_key, static_coding_plan_models(provider_name), false),
+                }
             }));
         }
     }
 
     for (name, p) in &config.providers {
         if !include(name) {
+            continue;
+        }
+        let cache_key = format!("custom:{name}@{}", p.base_url);
+        if let Some(hit) = cached_or_fetch(&cache, &cache_key) {
+            tasks.push(Box::pin(async move { (cache_key, hit, false) }));
             continue;
         }
         let key = auth.get_api_key(name).or_else(|| {
@@ -125,15 +302,32 @@ pub async fn list_models(
         let provider_name = name.as_str();
         let client_ref = &client;
         tasks.push(Box::pin(async move {
-            fetch_openai_models(client_ref, base_url, key.as_deref(), provider_name)
-                .await
-                .unwrap_or_default()
+            let models =
+                fetch_openai_models(client_ref, base_url, key.as_deref(), provider_name)
+                    .await
+                    .unwrap_or_default();
+            let should_cache = !models.is_empty();
+            (cache_key, models, should_cache)
         }));
     }
 
     let mut out = Vec::new();
-    for batch in join_all(tasks).await {
+    for (cache_key, batch, should_cache) in join_all(tasks).await {
+        if use_cache && should_cache {
+            cache.providers.insert(
+                cache_key,
+                ModelsCacheEntry {
+                    fetched_at: now,
+                    models: batch.clone(),
+                },
+            );
+            cache_dirty = true;
+        }
         out.extend(batch);
+    }
+
+    if cache_dirty {
+        cache.save();
     }
 
     Ok(out)

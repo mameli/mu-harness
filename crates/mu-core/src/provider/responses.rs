@@ -24,6 +24,10 @@ struct ResponsesBody<'a> {
     reasoning: Option<ReasoningEffort<'static>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     text: Option<ResponsesTextConfig<'a>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    max_output_tokens: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    temperature: Option<f64>,
 }
 
 #[derive(Serialize)]
@@ -204,6 +208,8 @@ pub(crate) async fn stream_responses(
                 effort: level.as_wire_effort(),
             }),
         text: text_config,
+        max_output_tokens: request.max_tokens,
+        temperature: request.temperature,
     };
 
     let mut req_builder = client.post(&url).json(&body);
