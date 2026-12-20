@@ -20,6 +20,7 @@
           <path fill="currentColor" d="M165.29 165.29 H282.65 V400 H517.36 V165.29 H634.72 V517.36 H282.65 V634.72 H165.29 Z"/>
         </svg>
         <span>mu</span>
+        <span class="brand-version">v0.1.7</span>
       </a>
 
       <nav class="site-nav" aria-label="Primary">
@@ -182,7 +183,7 @@
     <section class="section">
       <h2>Proof the built-in loop works</h2>
       <p>
-        <code>mu</code> is not designed for daily coding, though its minimal <code>bash</code> loop works as a general harness when you need one. On an 8-task <code>terminal-bench@2.0</code> sample run via <a href="https://github.com/laude-institute/harbor">Harbor</a> with <code>openrouter/deepseek/deepseek-v4.1-flash</code>, both <code>mu 0.1.5</code> and <code>pi</code> passed 6 of 8 tasks (75%). <code>mu</code> started with roughly half the turn-1 prompt overhead (~1.0k vs ~2.2k tokens). Reproducible with <a href="https://github.com/mameli/mu-harness/blob/main/evals/harbor_mu_agent.py"><code>evals/harbor_mu_agent.py</code></a>.
+        <code>mu</code> is not designed for daily coding, though its minimal <code>bash</code> loop works as a general harness when you need one. On an 8-task <code>terminal-bench@2.0</code> sample run via <a href="https://github.com/laude-institute/harbor">Harbor</a> with <code>openrouter/deepseek/deepseek-v4.1-flash</code>, both <code>mu</code> and <code>pi</code> passed 6 of 8 tasks (75%). <code>mu</code> started with roughly half the turn-1 prompt overhead (~1.0k vs ~2.2k tokens). Reproducible with <a href="https://github.com/mameli/mu-harness/blob/main/evals/harbor_mu_agent.py"><code>evals/harbor_mu_agent.py</code></a>.
       </p>
 
       <details class="eval-details">
@@ -194,54 +195,54 @@
               <tr>
                 <th scope="col">Task</th>
                 <th scope="col">pi (Harbor built-in)</th>
-                <th scope="col">mu 0.1.5</th>
+                <th scope="col">mu</th>
               </tr>
             </thead>
             <tbody>
               <tr>
                 <th scope="row"><code>adaptive-rejection-sampler</code></th>
                 <td data-label="pi">0.0 (18m24s · 2.52M in)</td>
-                <td data-label="mu 0.1.5"><strong>1.0</strong> (17m50s · 571k in)</td>
+                <td data-label="mu"><strong>1.0</strong> (17m50s · 571k in)</td>
               </tr>
               <tr>
                 <th scope="row"><code>bn-fit-modify</code></th>
                 <td data-label="pi">0.0 (145s · 185k in)</td>
-                <td data-label="mu 0.1.5">0.0 (130s · 95k in)</td>
+                <td data-label="mu">0.0 (130s · 95k in)</td>
               </tr>
               <tr>
                 <th scope="row"><code>break-filter-js-from-html</code></th>
                 <td data-label="pi">1.0 (93s · 129k in)</td>
-                <td data-label="mu 0.1.5"><strong>1.0</strong> (<strong>28s</strong> · <strong>15k in</strong>)</td>
+                <td data-label="mu"><strong>1.0</strong> (<strong>28s</strong> · <strong>15k in</strong>)</td>
               </tr>
               <tr>
                 <th scope="row"><code>build-cython-ext</code></th>
                 <td data-label="pi">1.0 (310s · 1.44M in)</td>
-                <td data-label="mu 0.1.5">1.0 (386s · 1.06M in)</td>
+                <td data-label="mu">1.0 (386s · 1.06M in)</td>
               </tr>
               <tr>
                 <th scope="row"><code>build-pmars</code></th>
                 <td data-label="pi">1.0 (95s · 221k in)</td>
-                <td data-label="mu 0.1.5">1.0 (101s · 100k in)</td>
+                <td data-label="mu">1.0 (101s · 100k in)</td>
               </tr>
               <tr>
                 <th scope="row"><code>build-pov-ray</code></th>
                 <td data-label="pi">1.0 (272s · 2.01M in)</td>
-                <td data-label="mu 0.1.5"><strong>1.0</strong> (<strong>105s</strong> · <strong>199k in</strong>)</td>
+                <td data-label="mu"><strong>1.0</strong> (<strong>105s</strong> · <strong>199k in</strong>)</td>
               </tr>
               <tr>
                 <th scope="row"><code>cancel-async-tasks</code></th>
                 <td data-label="pi"><strong>1.0</strong> (45s · 40k in)</td>
-                <td data-label="mu 0.1.5">0.0 (89s · 20k in)</td>
+                <td data-label="mu">0.0 (89s · 20k in)</td>
               </tr>
               <tr>
                 <th scope="row"><code>chess-best-move</code></th>
                 <td data-label="pi">1.0 (51s · 84k in)</td>
-                <td data-label="mu 0.1.5">1.0 (58s · 149k in)</td>
+                <td data-label="mu">1.0 (58s · 149k in)</td>
               </tr>
               <tr>
                 <th scope="row"><strong>Total (8 tasks)</strong></th>
                 <td data-label="pi"><strong>6 / 8 (75%)</strong></td>
-                <td data-label="mu 0.1.5"><strong>6 / 8 (75%)</strong></td>
+                <td data-label="mu"><strong>6 / 8 (75%)</strong></td>
               </tr>
             </tbody>
           </table>
