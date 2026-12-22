@@ -4,14 +4,16 @@ mod tui;
 use clap::error::ErrorKind;
 use clap::{Parser, Subcommand};
 use mu_core::{
-    AgentOptions, AuthStore, Config, CoreError, EndpointConfig, Event, ImageAttachment,
+    AgentOptions, AuthEntry, AuthStore, Config, CoreError, EndpointConfig, Event, ImageAttachment,
     JsonSchemaFormat, Message, ModelRef, ReasoningLevel, Role, SandboxMode, SandboxPolicy,
     SandboxSession, SessionHandle, attach_opencode_session, compact_conversation,
     generate_opencode_session_id, list_models_with_options, load_image_for_model,
-    login_codex_headless, login_codex_pkce, login_copilot, resolve_builtin_coding_plan_endpoint,
-    resolve_builtin_opencode_go_endpoint, resolve_builtin_openrouter_endpoint,
-    resolve_codex_endpoint, resolve_copilot_endpoint, resolve_model_fuzzy, run_agent_turn,
-    run_agent_turn_with_images, run_bash, run_bash_with_sandbox,
+    login_codex_headless, login_codex_pkce, login_copilot, login_kimi_oauth, login_meta, login_xai,
+    resolve_builtin_coding_plan_endpoint, resolve_builtin_opencode_go_endpoint,
+    resolve_builtin_openrouter_endpoint, resolve_codex_endpoint, resolve_copilot_endpoint,
+    resolve_kimi_oauth_endpoint, resolve_meta_endpoint, resolve_model_fuzzy,
+    resolve_xai_endpoint, run_agent_turn, run_agent_turn_with_images, run_bash,
+    run_bash_with_sandbox,
 };
 use std::collections::HashSet;
 use std::io::{BufRead, IsTerminal, Read, Write};
@@ -262,6 +264,15 @@ async fn resolve_endpoint_for_model(
         return Ok(custom);
     }
 
+    if model_ref.provider == "kimi"
+        && matches!(
+            auth.providers.get("kimi"),
+            Some(AuthEntry::Oauth { .. })
+        )
+    {
+        return resolve_kimi_oauth_endpoint().await;
+    }
+
     if let Some(plan) = resolve_builtin_coding_plan_endpoint(&model_ref.provider, stored_key.clone())?
     {
         return Ok(plan);
@@ -272,6 +283,8 @@ async fn resolve_endpoint_for_model(
         "opencode-go" => resolve_builtin_opencode_go_endpoint(stored_key, &model_ref.model),
         "codex" => resolve_codex_endpoint().await,
         "copilot" => resolve_copilot_endpoint(Some(&model_ref.model)).await,
+        "xai" => resolve_xai_endpoint().await,
+        "meta" => resolve_meta_endpoint().await,
         other => Err(CoreError::Usage(format!("unknown provider '{other}'"))),
     }
 }
@@ -1340,6 +1353,30 @@ async fn run_subcommand(cmd: Commands, no_config: bool) -> Result<(), CoreError>
                         .await?;
                     }
                     eprintln!("signed in to codex");
+                    return Ok(());
+                }
+                if provider == "xai" {
+                    login_xai(|uri, code| {
+                        eprintln!("Open {uri} and enter code: {code}");
+                    })
+                    .await?;
+                    eprintln!("signed in to xai");
+                    return Ok(());
+                }
+                if provider == "meta" {
+                    login_meta(|uri, code| {
+                        eprintln!("Open {uri} and enter code: {code}");
+                    })
+                    .await?;
+                    eprintln!("signed in to meta");
+                    return Ok(());
+                }
+                if provider == "kimi" && api_key.is_none() {
+                    login_kimi_oauth(|uri, code| {
+                        eprintln!("Open {uri} and enter code: {code}");
+                    })
+                    .await?;
+                    eprintln!("signed in to kimi");
                     return Ok(());
                 }
                 let key = match api_key {

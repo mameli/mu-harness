@@ -252,14 +252,21 @@ impl TestEnv {
             .env_remove("OPENCODE_API_KEY")
             .env_remove("OPENAI_API_KEY")
             .env_remove("GITHUB_TOKEN")
+            .env_remove("XAI_API_KEY")
+            .env_remove("META_API_KEY")
             .env_remove("ZAI_API_KEY")
             .env_remove("MINIMAX_API_KEY")
             .env_remove("KIMI_API_KEY")
             .env_remove("MU_OPENROUTER_BASE_URL")
             .env_remove("MU_OPENCODE_GO_BASE_URL")
+            .env_remove("MU_XAI_BASE_URL")
+            .env_remove("MU_XAI_AUTH_URL")
+            .env_remove("MU_META_BASE_URL")
+            .env_remove("MU_META_AUTH_URL")
+            .env_remove("MU_KIMI_BASE_URL")
+            .env_remove("MU_KIMI_AUTH_URL")
             .env_remove("MU_ZAI_BASE_URL")
-            .env_remove("MU_MINIMAX_BASE_URL")
-            .env_remove("MU_KIMI_BASE_URL");
+            .env_remove("MU_MINIMAX_BASE_URL");
         cmd
     }
 }

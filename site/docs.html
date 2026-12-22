@@ -85,18 +85,20 @@
         <h2 id="auth">Authentication</h2>
         <p>
           <code>mu</code> saves credentials in <code>~/.config/mu-harness/auth.json</code> with <code>0600</code> permissions.
-          The OAuth providers, <code>codex</code> and <code>copilot</code>, never fall back to environment variables such as <code>OPENAI_API_KEY</code> or <code>GITHUB_TOKEN</code>.
+          The OAuth-only providers (<code>codex</code>, <code>copilot</code>, <code>xai</code>, and <code>meta</code>) never fall back to environment variables such as <code>OPENAI_API_KEY</code>, <code>GITHUB_TOKEN</code>, <code>XAI_API_KEY</code>, or <code>META_API_KEY</code>.
         </p>
 
         <div class="code-block">
           <button class="copy-btn" type="button" data-copy="mu auth login codex
 mu auth login copilot
 mu auth login copilot --enterprise company.ghe.com
+mu auth login xai
+mu auth login meta
+mu auth login kimi
 mu auth login openrouter
 mu auth login opencode-go
 mu auth login zai
-mu auth login minimax
-mu auth login kimi">Copy</button>
+mu auth login minimax">Copy</button>
           <pre><code># OpenAI / ChatGPT Codex OAuth (PKCE; add --device on headless servers)
 mu auth login codex
 
@@ -104,12 +106,16 @@ mu auth login codex
 mu auth login copilot
 mu auth login copilot --enterprise company.ghe.com
 
+# xAI (SuperGrok / X Premium), Meta (Muse), and Kimi Code Device Flow
+mu auth login xai
+mu auth login meta
+mu auth login kimi            # OAuth (or pass --api-key / KIMI_API_KEY)
+
 # API-key gateways and coding plans (also read *_API_KEY env vars)
 mu auth login openrouter
 mu auth login opencode-go
 mu auth login zai
-mu auth login minimax
-mu auth login kimi</code></pre>
+mu auth login minimax</code></pre>
         </div>
 
         <h3>Inspecting credentials and exporting tokens</h3>

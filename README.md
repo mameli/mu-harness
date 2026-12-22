@@ -14,9 +14,9 @@ What it focuses on:
 
 - Fast cold start (11.0 ms median) and low memory (2.8 MB on `--version`, 13.8 MB peak on a one-shot call) with no Node or Python runtime.
 - Hermetic pipe mode (`--pipe`), shorthand for `--no-tools --no-session --no-config`. Only the model response goes to `stdout`, with zero disk writes.
-- Isolated credentials in `~/.config/mu-harness/auth.json` (`0600`). OAuth providers (`codex`, `copilot`) never fall back to ambient environment variables.
+- Isolated credentials in `~/.config/mu-harness/auth.json` (`0600`). OAuth providers (`codex`, `copilot`, `xai`, `meta`) never fall back to ambient environment variables.
 - Automation controls: connect and stream-idle timeouts (`--timeout`), exponential-backoff retries on transient `429`/`5xx`/network errors (`--retries`), structured output via `--json-schema`, `--max-tokens` / `--temperature`, repeatable `--image`, `--jsonl` event streaming, `--max-turns`, and `cached_tokens` tracking.
-- Third-party coding plans and custom providers: built-in presets for `opencode-go`, `zai`, `minimax`, and `kimi` alongside `codex`, `copilot`, and `openrouter`; `anthropic-messages` wire adapter (API-key / coding-plan endpoints only); custom `headers` and `reasoning_dialect` in `config.toml`; and an optional `mu acp` JSON-RPC 2.0 server over `stdio`.
+- Third-party coding plans and custom providers: built-in presets for `opencode-go`, `zai`, `minimax`, and `kimi` (API key or OAuth) alongside `codex`, `copilot`, `xai`, `meta`, and `openrouter`; `anthropic-messages` wire adapter (API-key / coding-plan endpoints only); custom `headers` and `reasoning_dialect` in `config.toml`; and an optional `mu acp` JSON-RPC 2.0 server over `stdio`.
 
 `mu` also includes a basic `bash` + `view_image` agent loop, optional OS sandboxing (`sandbox-exec` / `bwrap`), an inline terminal UI, and append-only JSONL sessions. There are no file-editing tools (`read`/`edit`/`patch`), no plugin runtime, and no MCP client. For daily coding or multi-file refactors, use [Pi](https://pi.dev/), Claude Code, or Codex.
 
@@ -42,6 +42,9 @@ Sign in to your providers. Credentials are saved to `~/.config/mu-harness/auth.j
 mu auth login codex                                 # OpenAI / ChatGPT Codex OAuth (PKCE, --device for headless)
 mu auth login copilot                               # GitHub Copilot Device Flow
 mu auth login copilot --enterprise company.ghe.com  # GitHub Copilot Enterprise
+mu auth login xai                                   # xAI SuperGrok / X Premium (Device Flow)
+mu auth login meta                                  # Meta Muse subscription (Device Flow)
+mu auth login kimi                                  # Kimi Code OAuth Device Flow (or pass --api-key / KIMI_API_KEY)
 mu auth login openrouter                            # OpenRouter API key
 mu auth login opencode-go                           # OpenCode Go API key (or OPENCODE_API_KEY)
 ```

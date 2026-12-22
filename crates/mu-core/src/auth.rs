@@ -158,6 +158,8 @@ impl AuthStore {
         for builtin in [
             "codex",
             "copilot",
+            "xai",
+            "meta",
             "openrouter",
             "opencode-go",
             "zai",
@@ -195,7 +197,7 @@ impl AuthStore {
                         (true, "env_api_key".to_string(), None)
                     } else {
                         let expected = match builtin {
-                            "codex" => "oauth",
+                            "codex" | "xai" | "meta" => "oauth",
                             "copilot" => "oauth_copilot",
                             _ => "api_key",
                         };

@@ -7,6 +7,7 @@ pub mod image;
 pub mod models;
 pub mod oauth_codex;
 pub mod oauth_copilot;
+pub mod oauth_subscriptions;
 pub mod paths;
 pub mod provider;
 pub mod sandbox;
@@ -30,6 +31,10 @@ pub use models::{
 };
 pub use oauth_codex::{login_codex_headless, login_codex_pkce, resolve_codex_endpoint};
 pub use oauth_copilot::{login_copilot, resolve_copilot_endpoint};
+pub use oauth_subscriptions::{
+    kimi_oauth_api_base, login_kimi_oauth, login_meta, login_xai, meta_api_base,
+    resolve_kimi_oauth_endpoint, resolve_meta_endpoint, resolve_xai_endpoint, xai_api_base,
+};
 pub use provider::{
     BUILTIN_CODING_PLANS, BuiltinCodingPlanProvider, EndpointConfig, OPENCODE_GO_DEFAULT_BASE,
     ReasoningDialect, WireKind, attach_opencode_session, find_builtin_coding_plan,

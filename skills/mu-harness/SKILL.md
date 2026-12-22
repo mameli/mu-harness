@@ -22,11 +22,14 @@ All paths respect `XDG_CONFIG_HOME` and `XDG_DATA_HOME` with standard macOS/Linu
 - Built-in providers:
   - `codex`: OpenAI / ChatGPT Codex OAuth (`openai-responses` wire). Login: `mu auth login codex` (PKCE) or `--device` (headless).
   - `copilot`: GitHub Copilot Device Flow (`openai-chat-completions` wire). Login: `mu auth login copilot` or `--enterprise <domain>`.
+  - `xai`: xAI SuperGrok / X Premium OAuth Device Flow (`openai-responses` wire). Never falls back to `XAI_API_KEY`.
+  - `meta`: Meta Muse OAuth Device Flow + 24h key mint (`openai-responses` wire). Never falls back to `META_API_KEY`.
   - `openrouter`: API key in `auth.json` or `OPENROUTER_API_KEY`.
   - `opencode-go`: API key in `auth.json` or `OPENCODE_API_KEY`. Routes per model across `openai-chat-completions`, `openai-responses`, and `anthropic-messages`, sends `x-opencode-session`, and discovers models via `/v1/models` (`MU_OPENCODE_GO_BASE_URL` override).
-  - Coding plans (`zai`, `minimax`, `kimi`): API key in `auth.json` or `ZAI_API_KEY` / `MINIMAX_API_KEY` / `KIMI_API_KEY`.
+  - `kimi`: Kimi Code OAuth Device Flow (`openai-chat-completions` wire on `/coding/v1`) or API key (`--api-key` / `KIMI_API_KEY`, `anthropic-messages` wire on `/coding`).
+  - Coding plans (`zai`, `minimax`): API key in `auth.json` or `ZAI_API_KEY` / `MINIMAX_API_KEY`.
 - Custom OpenAI-compatible providers live under `[providers.<name>]` in `config.toml` (`base_url`, `wire`, optional `api_key_env`).
-- Isolation rule: `codex/*` and `copilot/*` never fall back to ambient `OPENAI_API_KEY` or `GITHUB_TOKEN`.
+- Isolation rule: `codex/*`, `copilot/*`, `xai/*`, and `meta/*` never fall back to ambient `OPENAI_API_KEY`, `GITHUB_TOKEN`, `XAI_API_KEY`, or `META_API_KEY`.
 - Auth commands:
   - `mu auth status [--json]` (local only, no network call)
   - `mu auth print-token <provider>` (prints raw token to `stdout`, refreshes OAuth if expired)

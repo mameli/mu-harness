@@ -3,6 +3,10 @@ use crate::config::Config;
 use crate::error::CoreError;
 use crate::oauth_codex::resolve_codex_endpoint;
 use crate::oauth_copilot::resolve_copilot_endpoint;
+use crate::oauth_subscriptions::{
+    kimi_oauth_api_base, meta_api_base, resolve_kimi_oauth_endpoint, resolve_meta_endpoint,
+    resolve_xai_endpoint, xai_api_base,
+};
 use crate::paths;
 use crate::provider::{BUILTIN_CODING_PLANS, opencode_go_base_url};
 use futures_util::future::join_all;
@@ -162,11 +166,40 @@ pub fn static_opencode_go_models() -> Vec<ModelInfo> {
     .collect()
 }
 
+pub fn static_xai_models() -> Vec<ModelInfo> {
+    ["grok-4.7", "grok-4.6", "grok-4.5", "grok-4.3"]
+        .into_iter()
+        .map(|m| ModelInfo::new("xai", m))
+        .collect()
+}
+
+pub fn static_meta_models() -> Vec<ModelInfo> {
+    [
+        "muse-spark-1.3",
+        "muse-spark-1.2",
+        "muse-spark-1.1",
+        "muse-spark-1.3-contributor",
+        "muse-spark-1.2-contributor",
+        "muse-ember-1.1",
+        "muse-ember-1.0",
+        "muse-wonder-1.0",
+    ]
+    .into_iter()
+    .map(|m| ModelInfo::new("meta", m))
+    .collect()
+}
+
 pub fn static_coding_plan_models(provider: &str) -> Vec<ModelInfo> {
     let models: &[&str] = match provider {
         "zai" => &["glm-5", "glm-4.7", "glm-4.6"],
         "minimax" => &["MiniMax-M4", "MiniMax-M3", "MiniMax-M2.5"],
-        "kimi" => &["kimi-for-coding", "kimi-k2.5"],
+        "kimi" => &[
+            "kimi-for-coding",
+            "kimi-for-coding-highspeed",
+            "k3",
+            "k3.1-pro",
+            "kimi-k2.5",
+        ],
         _ => &[],
     };
     models
@@ -253,6 +286,60 @@ pub async fn list_models_with_options(
         }
     }
 
+    if include("xai") && auth.providers.contains_key("xai") {
+        let base = xai_api_base();
+        let key = format!("xai@{base}");
+        if let Some(hit) = cached_or_fetch(&cache, &key) {
+            tasks.push(Box::pin(async move { (key, hit, false) }));
+        } else {
+            let client_ref = &client;
+            tasks.push(Box::pin(async move {
+                let fetched = match resolve_xai_endpoint().await {
+                    Ok(ep) => fetch_openai_models(
+                        client_ref,
+                        &ep.base_url,
+                        ep.bearer_token.as_deref(),
+                        "xai",
+                    )
+                    .await
+                    .ok(),
+                    Err(_) => None,
+                };
+                match fetched {
+                    Some(models) if !models.is_empty() => (key, models, true),
+                    _ => (key, static_xai_models(), false),
+                }
+            }));
+        }
+    }
+
+    if include("meta") && auth.providers.contains_key("meta") {
+        let base = meta_api_base();
+        let key = format!("meta@{base}");
+        if let Some(hit) = cached_or_fetch(&cache, &key) {
+            tasks.push(Box::pin(async move { (key, hit, false) }));
+        } else {
+            let client_ref = &client;
+            tasks.push(Box::pin(async move {
+                let fetched = match resolve_meta_endpoint().await {
+                    Ok(ep) => fetch_openai_models(
+                        client_ref,
+                        &ep.base_url,
+                        ep.bearer_token.as_deref(),
+                        "meta",
+                    )
+                    .await
+                    .ok(),
+                    Err(_) => None,
+                };
+                match fetched {
+                    Some(models) if !models.is_empty() => (key, models, true),
+                    _ => (key, static_meta_models(), false),
+                }
+            }));
+        }
+    }
+
     if include("openrouter") {
         let api_key = auth.get_api_key("openrouter").or_else(|| {
             std::env::var("OPENROUTER_API_KEY")
@@ -307,6 +394,38 @@ pub async fn list_models_with_options(
 
     for spec in BUILTIN_CODING_PLANS {
         if !include(spec.name) || config.providers.contains_key(spec.name) {
+            continue;
+        }
+        if spec.name == "kimi"
+            && matches!(
+                auth.providers.get("kimi"),
+                Some(crate::auth::AuthEntry::Oauth { .. })
+            )
+        {
+            let base = kimi_oauth_api_base();
+            let cache_key = format!("kimi-oauth@{base}");
+            if let Some(hit) = cached_or_fetch(&cache, &cache_key) {
+                tasks.push(Box::pin(async move { (cache_key, hit, false) }));
+            } else {
+                let client_ref = &client;
+                tasks.push(Box::pin(async move {
+                    let fetched = match resolve_kimi_oauth_endpoint().await {
+                        Ok(ep) => fetch_openai_models(
+                            client_ref,
+                            &ep.base_url,
+                            ep.bearer_token.as_deref(),
+                            "kimi",
+                        )
+                        .await
+                        .ok(),
+                        Err(_) => None,
+                    };
+                    match fetched {
+                        Some(models) if !models.is_empty() => (cache_key, models, true),
+                        _ => (cache_key, static_coding_plan_models("kimi"), false),
+                    }
+                }));
+            }
             continue;
         }
         let has_key = auth.get_api_key(spec.name).is_some()

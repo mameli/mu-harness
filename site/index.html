@@ -52,7 +52,7 @@
         <h1><code>curl</code> for your AI subscriptions and providers.</h1>
         <p class="hero-lead">
           <code>mu</code> is a single 3.7 MB Rust binary that starts in ~11 ms and needs no daemon.
-          Call OpenAI Codex, GitHub Copilot, OpenCode Go, OpenRouter, coding plans (<code>zai</code>, <code>minimax</code>, <code>kimi</code>), or custom OpenAI- and Anthropic-compatible endpoints from shell scripts and apps like Dimmela and Takku, with low memory overhead and zero disk writes in <code>--pipe</code> mode.
+          Call OpenAI Codex, GitHub Copilot, xAI, Meta Muse, OpenCode Go, OpenRouter, coding plans (<code>zai</code>, <code>minimax</code>, <code>kimi</code>), or custom OpenAI- and Anthropic-compatible endpoints from shell scripts and apps like Dimmela and Takku, with low memory overhead and zero disk writes in <code>--pipe</code> mode.
         </p>
         <div class="hero-actions">
           <a class="button-primary" href="docs.html">Read the guide</a>
@@ -112,7 +112,7 @@
         </div>
         <div class="spec-item">
           <h3>Subscriptions without a daemon</h3>
-          <p>Built-in OAuth for OpenAI Codex (PKCE) and GitHub Copilot, including Enterprise, saved in <code>~/.config/mu-harness/auth.json</code> (<code>0600</code>). OAuth providers never fall back to environment API keys.</p>
+          <p>Built-in OAuth for OpenAI Codex (PKCE), GitHub Copilot (including Enterprise), xAI (SuperGrok/X Premium), Meta (Muse), and Kimi Code, saved in <code>~/.config/mu-harness/auth.json</code> (<code>0600</code>). OAuth-only providers never fall back to environment API keys.</p>
         </div>
         <div class="spec-item">
           <h3>Hermetic pipe mode</h3>

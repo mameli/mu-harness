@@ -118,7 +118,7 @@ mu models [--provider <name>] [--json]
 ### 3.4 Environment Variable Isolation
 
 An explicit `--model <provider>/<model>` routes strictly to that provider's credential source:
-- `codex/*` and `copilot/*` **always** use their OAuth tokens from `auth.json` and **never** fall back to `OPENAI_API_KEY` or `GITHUB_TOKEN`.
+- `codex/*`, `copilot/*`, `xai/*`, and `meta/*` **always** use their OAuth tokens from `auth.json` and **never** fall back to `OPENAI_API_KEY`, `GITHUB_TOKEN`, `XAI_API_KEY`, or `META_API_KEY`.
 - API-key providers (`openrouter/*` or custom `[providers.<name>]`) read their key from `auth.json` first, then their configured env var (e.g. `OPENROUTER_API_KEY`).
 
 This guarantees that an ambient API key in the environment can never silently bill per-token when an OAuth subscription was requested.
@@ -156,11 +156,13 @@ pub enum Event {
 | :--- | :--- | :--- | :--- |
 | `codex` | OpenAI OAuth (PKCE localhost + `--device` / paste fallback) | `openai-responses` | Uses ChatGPT/Codex backend subscription |
 | `copilot` | GitHub OAuth Device Flow | `openai-chat-completions` | Exchanges GitHub OAuth token for short-lived Copilot session token |
+| `xai` | xAI OAuth Device Flow (RFC 8628) | `openai-responses` | Uses SuperGrok / X Premium subscription (`MU_XAI_BASE_URL` / `MU_XAI_AUTH_URL` overrides) |
+| `meta` | Meta OAuth Device Flow + key mint | `openai-responses` | Uses Muse subscription (`MU_META_BASE_URL` / `MU_META_AUTH_URL` overrides); re-mints 24h key from identity token |
 | `openrouter` | API key (`auth.json` or `OPENROUTER_API_KEY`) | `openai-chat-completions` | Multi-model API gateway |
 | `opencode-go` | API key (`auth.json` or `OPENCODE_API_KEY`) | per-model (`openai-chat-completions` / `openai-responses` / `anthropic-messages`) | OpenCode Go subscription (`MU_OPENCODE_GO_BASE_URL` override, sends `x-opencode-session`, discovers models via `/v1/models`) |
 | `zai` | API key (`auth.json` or `ZAI_API_KEY`) | `openai-chat-completions` | Z.ai Coding Plan (`MU_ZAI_BASE_URL` override) |
 | `minimax` | API key (`auth.json` or `MINIMAX_API_KEY`) | `anthropic-messages` | MiniMax Coding Plan (`MU_MINIMAX_BASE_URL` override) |
-| `kimi` | API key (`auth.json` or `KIMI_API_KEY`) | `anthropic-messages` | Kimi Code (`MU_KIMI_BASE_URL` override) |
+| `kimi` | OAuth Device Flow (default) or API key (`--api-key` / `KIMI_API_KEY`) | `openai-chat-completions` (OAuth) / `anthropic-messages` (API key) | Kimi Code (`MU_KIMI_BASE_URL` / `MU_KIMI_AUTH_URL` overrides) |
 | `<custom>` | Optional API key (`auth.json` or configured `api_key_env`) | `openai-chat-completions` / `openai-responses` / `anthropic-messages` | Ollama, MLX, llama.cpp, Mistral, Groq, etc. via `config.toml` (supports `headers` and `reasoning_dialect`) |
 
 ### 5.2 Isolated `auth.json`
