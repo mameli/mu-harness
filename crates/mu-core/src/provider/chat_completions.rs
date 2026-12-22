@@ -238,6 +238,7 @@ pub(crate) async fn stream_chat_completions(
     let mut reasoning_content = String::new();
     let mut pending_tools: BTreeMap<usize, PendingToolCall> = BTreeMap::new();
     let mut finish_reason = "stop".to_string();
+    let mut response_model: Option<String> = None;
     let mut usage = Usage::default();
     let mut emitted_any_event = false;
 
@@ -309,6 +310,12 @@ pub(crate) async fn stream_chat_completions(
                     .and_then(Value::as_str)
                     .unwrap_or("provider stream error");
                 return Err(AttemptError::fatal(CoreError::Provider(msg.to_string())));
+            }
+
+            if let Some(m) = parsed.get("model").and_then(Value::as_str)
+                && !m.is_empty()
+            {
+                response_model = Some(m.to_string());
             }
 
             if let Some(u) = parsed.get("usage") {
@@ -424,6 +431,7 @@ pub(crate) async fn stream_chat_completions(
         },
         tool_calls,
         finish_reason,
+        response_model,
         usage,
     })
 }

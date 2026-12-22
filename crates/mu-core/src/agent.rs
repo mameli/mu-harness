@@ -250,6 +250,8 @@ pub async fn run_agent_turn_with_cancel(
         if opts.no_tools || output.tool_calls.is_empty() {
             let _ = events.send(Event::Done {
                 finish_reason: output.finish_reason,
+                model: Some(format!("{}/{}", opts.endpoint.provider_name, opts.model)),
+                upstream_model: output.response_model,
             });
             return Ok(total_usage);
         }

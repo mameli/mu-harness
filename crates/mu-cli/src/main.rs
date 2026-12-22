@@ -556,7 +556,7 @@ async fn run(mut cli: Cli) -> Result<(), CoreError> {
             positional_prompt,
         )
         .await
-    } else if cli.prompt.is_none() && (cli.repl || stdin_is_tty) {
+    } else if cli.prompt.is_none() && (cli.repl || (!cli.jsonl && stdin_is_tty)) {
         run_plain_repl(
             &mut config,
             &mut model_ref,

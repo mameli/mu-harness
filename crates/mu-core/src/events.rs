@@ -37,6 +37,10 @@ pub enum Event {
     },
     Done {
         finish_reason: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        upstream_model: Option<String>,
     },
     Error {
         code: String,

@@ -43,6 +43,28 @@ fn copilot_device_flow_login_and_hermetic_inference() {
                 }),
             )
         }
+        ("GET", "/models") => MockResponse::json(
+            200,
+            &json!({
+                "data": [
+                    {
+                        "id": "claude-haiku-5.5",
+                        "capabilities": {
+                            "type": "chat",
+                            "supports": {
+                                "reasoning_effort": ["low", "medium", "high", "xhigh", "max"]
+                            }
+                        }
+                    },
+                    {
+                        "id": "gpt-4.1",
+                        "capabilities": {
+                            "type": "chat"
+                        }
+                    }
+                ]
+            }),
+        ),
         ("POST", "/chat/completions") => {
             assert_eq!(
                 req.headers.get("authorization").map(String::as_str),
@@ -95,6 +117,26 @@ fn copilot_device_flow_login_and_hermetic_inference() {
     let cop = statuses.iter().find(|s| s["provider"] == "copilot").unwrap();
     assert_eq!(cop["signed_in"], true);
     assert_eq!(cop["auth_type"], "oauth_copilot");
+
+    // 2b. models --provider copilot --json exposes reasoning_efforts when present
+    let out = env
+        .cmd()
+        .env("MU_COPILOT_BASE_URL", &server.base_url)
+        .args(["models", "--provider", "copilot", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0));
+    let models: Vec<Value> = serde_json::from_slice(&out.stdout).unwrap();
+    let haiku = models
+        .iter()
+        .find(|m| m["id"] == "copilot/claude-haiku-5.5")
+        .unwrap();
+    assert_eq!(
+        haiku["reasoning_efforts"],
+        json!(["low", "medium", "high", "xhigh", "max"])
+    );
+    let gpt41 = models.iter().find(|m| m["id"] == "copilot/gpt-4.1").unwrap();
+    assert!(gpt41.get("reasoning_efforts").is_none());
 
     // 3. Hermetic inference with copilot/gpt-4.1
     let out = env

@@ -266,6 +266,7 @@ pub(crate) async fn stream_responses(
     let mut pending_calls: BTreeMap<String, PendingResponsesCall> = BTreeMap::new();
     let mut call_order: Vec<String> = Vec::new();
     let mut finish_reason = "stop".to_string();
+    let mut response_model: Option<String> = None;
     let mut usage = Usage::default();
     let mut emitted_any_event = false;
 
@@ -460,6 +461,11 @@ pub(crate) async fn stream_responses(
                 }
                 "response.completed" | "response.done" => {
                     if let Some(resp_obj) = parsed.get("response") {
+                        if let Some(m) = resp_obj.get("model").and_then(Value::as_str)
+                            && !m.is_empty()
+                        {
+                            response_model = Some(m.to_string());
+                        }
                         if let Some(u) = resp_obj.get("usage") {
                             if let Some(it) = u.get("input_tokens").and_then(Value::as_u64) {
                                 usage.input_tokens = it;
@@ -538,6 +544,7 @@ pub(crate) async fn stream_responses(
         reasoning_content: None,
         tool_calls,
         finish_reason,
+        response_model,
         usage,
     })
 }

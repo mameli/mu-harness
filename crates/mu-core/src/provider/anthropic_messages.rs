@@ -341,6 +341,7 @@ pub(crate) async fn stream_anthropic_messages(
     let mut reasoning_content = String::new();
     let mut pending_tools: BTreeMap<usize, PendingToolUse> = BTreeMap::new();
     let mut finish_reason = "stop".to_string();
+    let mut response_model: Option<String> = None;
     let mut usage = Usage::default();
     let mut emitted_any_event = false;
 
@@ -425,18 +426,25 @@ pub(crate) async fn stream_anthropic_messages(
 
             match event_type {
                 "message_start" => {
-                    if let Some(u) = parsed.get("message").and_then(|m| m.get("usage")) {
-                        if let Some(it) = u.get("input_tokens").and_then(Value::as_u64) {
-                            usage.input_tokens = it;
-                        }
-                        if let Some(cached) =
-                            u.get("cache_read_input_tokens").and_then(Value::as_u64)
+                    if let Some(msg) = parsed.get("message") {
+                        if let Some(m) = msg.get("model").and_then(Value::as_str)
+                            && !m.is_empty()
                         {
-                            usage.cached_tokens = cached;
-                            usage.input_tokens = usage.input_tokens.saturating_add(cached);
+                            response_model = Some(m.to_string());
                         }
-                        if let Some(ot) = u.get("output_tokens").and_then(Value::as_u64) {
-                            usage.output_tokens = ot;
+                        if let Some(u) = msg.get("usage") {
+                            if let Some(it) = u.get("input_tokens").and_then(Value::as_u64) {
+                                usage.input_tokens = it;
+                            }
+                            if let Some(cached) =
+                                u.get("cache_read_input_tokens").and_then(Value::as_u64)
+                            {
+                                usage.cached_tokens = cached;
+                                usage.input_tokens = usage.input_tokens.saturating_add(cached);
+                            }
+                            if let Some(ot) = u.get("output_tokens").and_then(Value::as_u64) {
+                                usage.output_tokens = ot;
+                            }
                         }
                     }
                 }
@@ -598,6 +606,7 @@ pub(crate) async fn stream_anthropic_messages(
         },
         tool_calls,
         finish_reason,
+        response_model,
         usage,
     })
 }

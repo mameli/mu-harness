@@ -143,6 +143,8 @@ fn jsonl_mode_emits_typed_events() {
     assert_eq!(lines[2]["input_tokens"], 10);
     assert_eq!(lines[3]["type"], "done");
     assert_eq!(lines[3]["finish_reason"], "stop");
+    assert_eq!(lines[3]["model"], "openrouter/test/model");
+    assert!(lines[3].get("upstream_model").is_none());
 }
 
 #[test]
@@ -548,4 +550,101 @@ fn json_schema_and_cached_tokens_work_for_chat_and_responses() {
     let meter2 = lines2.iter().find(|v| v["type"] == "meter").unwrap();
     assert_eq!(meter2["input_tokens"], 50);
     assert_eq!(meter2["cached_tokens"], 40);
+}
+
+#[test]
+fn jsonl_done_reports_model_and_upstream_model_across_wires() {
+    let env = TestEnv::new();
+    let cfg_dir = env.xdg_config.join("mu-harness");
+    std::fs::create_dir_all(&cfg_dir).unwrap();
+
+    // 1. Chat Completions
+    let chat_server = MockServer::start_queue(vec![MockResponse::sse(&[
+        r#"{"model":"gpt-6.2-sol-2026-10-01","choices":[{"delta":{"content":"OK"},"finish_reason":"stop"}]}"#,
+    ])]);
+    let out_chat = env
+        .cmd()
+        .env("OPENROUTER_API_KEY", "sk-test-key")
+        .env("MU_OPENROUTER_BASE_URL", &chat_server.base_url)
+        .args([
+            "--pipe",
+            "--jsonl",
+            "-m",
+            "openrouter/openai/gpt-6.2-sol",
+            "Reply OK",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(out_chat.status.code(), Some(0));
+    let chat_done: Value = String::from_utf8_lossy(&out_chat.stdout)
+        .lines()
+        .map(|l| serde_json::from_str::<Value>(l).unwrap())
+        .find(|v| v["type"] == "done")
+        .unwrap();
+    assert_eq!(chat_done["model"], "openrouter/openai/gpt-6.2-sol");
+    assert_eq!(chat_done["upstream_model"], "gpt-6.2-sol-2026-10-01");
+
+    // 2. Responses
+    let resp_server = MockServer::start_queue(vec![MockResponse::sse(&[
+        r#"{"type":"response.output_text.delta","delta":"OK"}"#,
+        r#"{"type":"response.completed","response":{"model":"gpt-5.4-mini-2026-09-12","status":"completed"}}"#,
+    ])]);
+    // 3. Anthropic Messages
+    let anth_server = MockServer::start_queue(vec![MockResponse::sse(&[
+        r#"{"type":"message_start","message":{"model":"claude-haiku-5-5-20261101","usage":{"input_tokens":5,"output_tokens":0}}}"#,
+        r#"{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"OK"}}"#,
+        r#"{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":1}}"#,
+    ])]);
+
+    std::fs::write(
+        cfg_dir.join("config.toml"),
+        format!(
+            "[providers.localresp]\nbase_url = \"{}\"\nwire = \"openai-responses\"\n\n\
+             [providers.localanth]\nbase_url = \"{}\"\nwire = \"anthropic-messages\"\n",
+            resp_server.base_url, anth_server.base_url
+        ),
+    )
+    .unwrap();
+
+    let out_resp = env
+        .cmd()
+        .args([
+            "--no-tools",
+            "--no-session",
+            "--jsonl",
+            "-m",
+            "localresp/gpt-5.4-mini",
+            "Reply OK",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(out_resp.status.code(), Some(0));
+    let resp_done: Value = String::from_utf8_lossy(&out_resp.stdout)
+        .lines()
+        .map(|l| serde_json::from_str::<Value>(l).unwrap())
+        .find(|v| v["type"] == "done")
+        .unwrap();
+    assert_eq!(resp_done["model"], "localresp/gpt-5.4-mini");
+    assert_eq!(resp_done["upstream_model"], "gpt-5.4-mini-2026-09-12");
+
+    let out_anth = env
+        .cmd()
+        .args([
+            "--no-tools",
+            "--no-session",
+            "--jsonl",
+            "-m",
+            "localanth/claude-haiku-5-5",
+            "Reply OK",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(out_anth.status.code(), Some(0));
+    let anth_done: Value = String::from_utf8_lossy(&out_anth.stdout)
+        .lines()
+        .map(|l| serde_json::from_str::<Value>(l).unwrap())
+        .find(|v| v["type"] == "done")
+        .unwrap();
+    assert_eq!(anth_done["model"], "localanth/claude-haiku-5-5");
+    assert_eq!(anth_done["upstream_model"], "claude-haiku-5-5-20261101");
 }

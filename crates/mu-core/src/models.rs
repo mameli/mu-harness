@@ -18,6 +18,7 @@ use std::pin::Pin;
 
 /// Default TTL for cached model discovery results (5 minutes).
 pub const MODELS_CACHE_TTL_SECS: u64 = 300;
+const MODELS_CACHE_VERSION: u32 = 2;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct ModelsCacheEntry {
@@ -35,7 +36,7 @@ struct ModelsCache {
 impl Default for ModelsCache {
     fn default() -> Self {
         Self {
-            version: 1,
+            version: MODELS_CACHE_VERSION,
             providers: BTreeMap::new(),
         }
     }
@@ -49,7 +50,11 @@ impl ModelsCache {
         let Ok(raw) = std::fs::read_to_string(path) else {
             return Self::default();
         };
-        serde_json::from_str(&raw).unwrap_or_default()
+        let cache: Self = serde_json::from_str(&raw).unwrap_or_default();
+        if cache.version != MODELS_CACHE_VERSION {
+            return Self::default();
+        }
+        cache
     }
 
     fn save(&self) {
@@ -86,6 +91,8 @@ pub struct ModelInfo {
     pub id: String,
     pub provider: String,
     pub model: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning_efforts: Option<Vec<String>>,
 }
 
 impl ModelInfo {
@@ -94,8 +101,43 @@ impl ModelInfo {
             id: format!("{provider}/{model}"),
             provider: provider.to_string(),
             model: model.to_string(),
+            reasoning_efforts: None,
         }
     }
+
+    pub fn with_reasoning_efforts(mut self, efforts: Option<Vec<String>>) -> Self {
+        self.reasoning_efforts = efforts.filter(|v| !v.is_empty());
+        self
+    }
+}
+
+fn parse_effort_array(value: &Value) -> Option<Vec<String>> {
+    let arr = value.as_array()?;
+    let mut out = Vec::with_capacity(arr.len());
+    for entry in arr {
+        let raw = entry
+            .as_str()
+            .or_else(|| entry.get("effort").and_then(Value::as_str));
+        if let Some(s) = raw {
+            let trimmed = s.trim();
+            if !trimmed.is_empty() && !out.iter().any(|existing: &String| existing == trimmed) {
+                out.push(trimmed.to_string());
+            }
+        }
+    }
+    if out.is_empty() { None } else { Some(out) }
+}
+
+fn extract_reasoning_efforts(item: &Value) -> Option<Vec<String>> {
+    item.get("capabilities")
+        .and_then(|c| c.get("supports"))
+        .and_then(|s| s.get("reasoning_effort"))
+        .and_then(parse_effort_array)
+        .or_else(|| {
+            item.get("supported_reasoning_levels")
+                .and_then(parse_effort_array)
+        })
+        .or_else(|| item.get("reasoning_efforts").and_then(parse_effort_array))
 }
 
 pub fn static_codex_models() -> Vec<ModelInfo> {
@@ -570,7 +612,10 @@ async fn fetch_openai_models(
     if let Some(arr) = val.get("data").and_then(Value::as_array) {
         for item in arr {
             if let Some(id) = item.get("id").and_then(Value::as_str) {
-                models.push(ModelInfo::new(provider, id));
+                models.push(
+                    ModelInfo::new(provider, id)
+                        .with_reasoning_efforts(extract_reasoning_efforts(item)),
+                );
             }
         }
     }
@@ -607,7 +652,10 @@ async fn fetch_codex_models(
     if let Some(arr) = val.get("models").and_then(Value::as_array) {
         for item in arr {
             if let Some(slug) = item.get("slug").and_then(Value::as_str) {
-                models.push(ModelInfo::new("codex", slug));
+                models.push(
+                    ModelInfo::new("codex", slug)
+                        .with_reasoning_efforts(extract_reasoning_efforts(item)),
+                );
             }
         }
     }
@@ -648,9 +696,93 @@ async fn fetch_copilot_models(
             if is_chat
                 && let Some(id) = item.get("id").and_then(Value::as_str)
             {
-                models.push(ModelInfo::new("copilot", id));
+                models.push(
+                    ModelInfo::new("copilot", id)
+                        .with_reasoning_efforts(extract_reasoning_efforts(item)),
+                );
             }
         }
     }
     Ok(models)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn extract_reasoning_efforts_supports_copilot_codex_and_openai_shapes() {
+        let copilot = json!({
+            "id": "claude-haiku-5.5",
+            "capabilities": {
+                "type": "chat",
+                "supports": {
+                    "reasoning_effort": ["low", "medium", "high", "xhigh", "max", "high", ""]
+                }
+            }
+        });
+        assert_eq!(
+            extract_reasoning_efforts(&copilot),
+            Some(vec![
+                "low".to_string(),
+                "medium".to_string(),
+                "high".to_string(),
+                "xhigh".to_string(),
+                "max".to_string(),
+            ])
+        );
+
+        let copilot_bool = json!({
+            "id": "gpt-5",
+            "capabilities": { "supports": { "reasoning_effort": true } }
+        });
+        assert_eq!(extract_reasoning_efforts(&copilot_bool), None);
+
+        let copilot_empty = json!({
+            "id": "gpt-4o",
+            "capabilities": { "supports": { "reasoning_effort": [] } }
+        });
+        assert_eq!(extract_reasoning_efforts(&copilot_empty), None);
+
+        let codex = json!({
+            "slug": "gpt-5.4-mini",
+            "supported_reasoning_levels": [
+                { "effort": "none", "description": "no thinking" },
+                { "effort": "low", "description": "fast" },
+                { "effort": "high", "description": "deep" }
+            ]
+        });
+        assert_eq!(
+            extract_reasoning_efforts(&codex),
+            Some(vec![
+                "none".to_string(),
+                "low".to_string(),
+                "high".to_string(),
+            ])
+        );
+
+        let openai_compat = json!({
+            "id": "my-model",
+            "reasoning_efforts": ["low", "medium"]
+        });
+        assert_eq!(
+            extract_reasoning_efforts(&openai_compat),
+            Some(vec!["low".to_string(), "medium".to_string()])
+        );
+    }
+
+    #[test]
+    fn model_info_omits_reasoning_efforts_when_none() {
+        let info = ModelInfo::new("codex", "gpt-5.4-mini");
+        let serialized = serde_json::to_value(&info).unwrap();
+        assert_eq!(
+            serialized,
+            json!({
+                "id": "codex/gpt-5.4-mini",
+                "provider": "codex",
+                "model": "gpt-5.4-mini"
+            })
+        );
+    }
 }

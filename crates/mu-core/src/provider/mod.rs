@@ -64,6 +64,7 @@ pub struct TurnOutput {
     pub reasoning_content: Option<String>,
     pub tool_calls: Vec<ToolCallData>,
     pub finish_reason: String,
+    pub response_model: Option<String>,
     pub usage: Usage,
 }
 
