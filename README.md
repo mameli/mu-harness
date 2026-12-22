@@ -74,12 +74,20 @@ mu --pipe -p "Summarize this screenshot" \
 
 # Optional Agent Client Protocol (ACP) server over stdio
 mu acp --sandbox workspace
+
+# Typed decision queries via OpenRouter Decisions API
+cat ticket.txt | mu decide -m openrouter/typesafe/jev-1.16 \
+  -q "Classify the ticket" \
+  --choice "billing=Invoices, payments" "technical=Bugs, crashes" "spam"
+
+cat email.txt | mu decide --predicate "Needs a reply today?" # uses default_decision_model
 ```
 
 You can store defaults, model aliases, and custom OpenAI-compatible endpoints (Ollama, MLX, llama.cpp, Groq) in `~/.config/mu-harness/config.toml`:
 
 ```toml
 default_model = "copilot/gpt-5.6-luna"
+default_decision_model = "openrouter/typesafe/jev-1.16"
 
 [aliases]
 fast = "copilot/gpt-5.6-luna:off"

@@ -503,7 +503,7 @@ fn borrow_message(msg: &Message) -> WireMessage<'_> {
     }
 }
 
-fn extract_error_message(raw: &str) -> Option<String> {
+pub(crate) fn extract_error_message(raw: &str) -> Option<String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return None;

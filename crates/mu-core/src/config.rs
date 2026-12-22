@@ -107,6 +107,8 @@ pub struct Config {
     #[serde(default)]
     pub default_model: Option<String>,
     #[serde(default)]
+    pub default_decision_model: Option<String>,
+    #[serde(default)]
     pub default_reasoning: Option<ReasoningLevel>,
     #[serde(default)]
     pub bash_timeout_secs: Option<u64>,

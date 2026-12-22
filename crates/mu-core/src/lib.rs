@@ -1,6 +1,7 @@
 pub mod agent;
 pub mod auth;
 pub mod config;
+pub mod decision;
 pub mod error;
 pub mod events;
 pub mod image;
@@ -24,6 +25,11 @@ pub use auth::{AuthEntry, AuthStore, ProviderAuthStatus, now_unix_secs};
 pub use config::{
     Config, CustomProviderConfig, DEFAULT_BASH_TIMEOUT_SECS, DEFAULT_MAX_RETRIES,
     DEFAULT_REQUEST_TIMEOUT_SECS, TuiConfig,
+};
+pub use decision::{
+    DecisionAnswer, DecisionOption, DecisionOutput, DecisionQuestion, DecisionRequest,
+    DecisionResult, DecisionUsage, build_single_question_map, normalize_openrouter_response,
+    parse_questions_json, run_decision,
 };
 pub use error::CoreError;
 pub use events::Event;

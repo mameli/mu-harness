@@ -77,7 +77,15 @@ mu auth status [--json]
 
 # Model discovery
 mu models [--provider <name>] [--json]
+
+# Decision queries (OpenRouter /api/v1/decisions; hermetic, non-streaming)
+cat ticket.txt | mu decide -m openrouter/typesafe/jev-1.16 \
+  -q "Classify the ticket" \
+  --choice "billing=Invoices, payments" "technical=Bugs, crashes" "spam"
+cat issue.md | mu decide -m openrouter/liquid/d1.2 --questions @triage.json
 ```
+
+`mu decide` supports `--predicate <TEXT>`, `-q/--question <TEXT>` with variadic `--choice <ITEM>...` or `--score <LEVEL>...` (optional `label=description` items, at least 2), `--questions <JSON|@PATH>`, `--name <KEY>` (default `result`), `--state <TEXT|@PATH>` (mutually exclusive with piped `stdin`), repeatable `--image <PATH>`, and `--raw`. It resolves the model from `--model` (with `[aliases]` when config is loaded), then `default_decision_model` in `config.toml` (never falling back to `default_model`), and fails with exit code `2` otherwise. Only `openrouter/*` models are currently supported.
 
 ### 3.2 Flags
 

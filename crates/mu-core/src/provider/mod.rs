@@ -102,7 +102,7 @@ pub(crate) fn parse_retry_after(headers: &reqwest::header::HeaderMap) -> Option<
     Some(Duration::from_secs(secs.min(60)))
 }
 
-fn retry_backoff(attempt: u32, retry_after: Option<Duration>) -> Duration {
+pub(crate) fn retry_backoff(attempt: u32, retry_after: Option<Duration>) -> Duration {
     let base_ms: u64 = std::env::var("MU_RETRY_BASE_MS")
         .ok()
         .and_then(|s| s.parse::<u64>().ok())

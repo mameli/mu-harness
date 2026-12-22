@@ -4,16 +4,17 @@ mod tui;
 use clap::error::ErrorKind;
 use clap::{Parser, Subcommand};
 use mu_core::{
-    AgentOptions, AuthEntry, AuthStore, Config, CoreError, EndpointConfig, Event, ImageAttachment,
-    JsonSchemaFormat, Message, ModelRef, ReasoningLevel, Role, SandboxMode, SandboxPolicy,
-    SandboxSession, SessionHandle, attach_opencode_session, compact_conversation,
-    generate_opencode_session_id, list_models_with_options, load_image_for_model,
-    login_codex_headless, login_codex_pkce, login_copilot, login_kimi_oauth, login_meta, login_xai,
+    AgentOptions, AuthEntry, AuthStore, Config, CoreError, DecisionQuestion, DecisionRequest,
+    EndpointConfig, Event, ImageAttachment, JsonSchemaFormat, Message, ModelRef, ReasoningLevel,
+    Role, SandboxMode, SandboxPolicy, SandboxSession, SessionHandle, attach_opencode_session,
+    build_single_question_map, compact_conversation, generate_opencode_session_id,
+    list_models_with_options, load_image_for_model, login_codex_headless, login_codex_pkce,
+    login_copilot, login_kimi_oauth, login_meta, login_xai, parse_questions_json,
     resolve_builtin_coding_plan_endpoint, resolve_builtin_opencode_go_endpoint,
     resolve_builtin_openrouter_endpoint, resolve_codex_endpoint, resolve_copilot_endpoint,
     resolve_kimi_oauth_endpoint, resolve_meta_endpoint, resolve_model_fuzzy,
     resolve_xai_endpoint, run_agent_turn, run_agent_turn_with_images, run_bash,
-    run_bash_with_sandbox,
+    run_bash_with_sandbox, run_decision,
 };
 use std::collections::HashSet;
 use std::io::{BufRead, IsTerminal, Read, Write};
@@ -159,6 +160,50 @@ enum Commands {
     },
     /// Run an Agent Client Protocol (ACP) JSON-RPC 2.0 server over stdio
     Acp,
+    /// Evaluate typed decision questions via OpenRouter Decisions API
+    Decide {
+        /// Binary yes/no predicate question
+        #[arg(
+            long = "predicate",
+            conflicts_with_all = ["choice", "score", "questions", "question"]
+        )]
+        predicate: Option<String>,
+        /// Question prompt for --choice or --score
+        #[arg(short = 'q', long = "question", conflicts_with_all = ["predicate", "questions"])]
+        question: Option<String>,
+        /// Closed choice options (label or label=description); pass at least 2
+        #[arg(
+            long = "choice",
+            num_args = 2..,
+            conflicts_with_all = ["predicate", "score", "questions"]
+        )]
+        choice: Option<Vec<String>>,
+        /// Ordered ordinal score levels (label or label=description); pass at least 2
+        #[arg(
+            long = "score",
+            num_args = 2..,
+            conflicts_with_all = ["predicate", "choice", "questions"]
+        )]
+        score: Option<Vec<String>>,
+        /// Multiple questions as JSON string, file path, or @file
+        #[arg(
+            long = "questions",
+            conflicts_with_all = ["predicate", "question", "choice", "score", "name"]
+        )]
+        questions: Option<String>,
+        /// Answer key name in single-question mode (default: result)
+        #[arg(long = "name", default_value = "result", conflicts_with = "questions")]
+        name: String,
+        /// Input state text or @file (mutually exclusive with piped stdin)
+        #[arg(long = "state")]
+        state: Option<String>,
+        /// Attach a local image file (PNG, JPEG, GIF, or WEBP); repeatable
+        #[arg(long = "image")]
+        images: Vec<String>,
+        /// Print raw upstream JSON response without normalization
+        #[arg(long = "raw")]
+        raw: bool,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -366,6 +411,34 @@ async fn run(mut cli: Cli) -> Result<(), CoreError> {
                     json_schema: resolve_json_schema(cli.json_schema.as_deref())?,
                     sandbox_mode,
                     network_override,
+                })
+                .await
+            }
+            Commands::Decide {
+                predicate,
+                question,
+                choice,
+                score,
+                questions,
+                name,
+                state,
+                images,
+                raw,
+            } => {
+                run_decide_command(DecideArgs {
+                    model: cli.model,
+                    no_config: cli.no_config,
+                    timeout: cli.timeout,
+                    retries: cli.retries,
+                    predicate,
+                    question,
+                    choice,
+                    score,
+                    questions,
+                    name,
+                    state,
+                    images,
+                    raw,
                 })
                 .await
             }
@@ -1298,6 +1371,181 @@ async fn run_plain_repl(
     Ok(())
 }
 
+struct DecideArgs {
+    model: Option<String>,
+    no_config: bool,
+    timeout: Option<u64>,
+    retries: Option<u32>,
+    predicate: Option<String>,
+    question: Option<String>,
+    choice: Option<Vec<String>>,
+    score: Option<Vec<String>>,
+    questions: Option<String>,
+    name: String,
+    state: Option<String>,
+    images: Vec<String>,
+    raw: bool,
+}
+
+async fn run_decide_command(args: DecideArgs) -> Result<(), CoreError> {
+    let config = if args.no_config {
+        Config::default()
+    } else {
+        Config::load()?
+    };
+    let auth = AuthStore::load()?;
+
+    let raw_model = match args.model {
+        Some(m) => m,
+        None if args.no_config => {
+            return Err(CoreError::Usage(
+                "--model is required when --no-config is set".to_string(),
+            ));
+        }
+        None => config.default_decision_model.clone().ok_or_else(|| {
+            CoreError::Usage(
+                "no decision model specified (pass --model openrouter/<model> or set default_decision_model in config.toml)"
+                    .to_string(),
+            )
+        })?,
+    };
+
+    let expanded_model = if args.no_config {
+        raw_model
+    } else {
+        config.resolve_model_alias(&raw_model)
+    };
+    let (base_model, suffix_reasoning) = ModelRef::split_reasoning_suffix(&expanded_model);
+    if suffix_reasoning.is_some() {
+        return Err(CoreError::Usage(format!(
+            "reasoning suffix is not supported by `mu decide` (got '{expanded_model}')"
+        )));
+    }
+    let model_ref = ModelRef::parse(base_model)?;
+    if model_ref.provider != "openrouter" {
+        return Err(CoreError::Usage(format!(
+            "mu decide currently supports only openrouter/* models (got '{}/{}')",
+            model_ref.provider, model_ref.model
+        )));
+    }
+
+    let request_timeout_secs = args
+        .timeout
+        .unwrap_or_else(|| config.request_timeout_secs());
+    if request_timeout_secs == 0 {
+        return Err(CoreError::Usage(
+            "--timeout must be at least 1 second".to_string(),
+        ));
+    }
+    let max_retries = args.retries.unwrap_or_else(|| config.max_retries());
+
+    let questions_map = if let Some(q_raw) = args.questions.as_deref() {
+        let json_text = read_json_arg(q_raw, "--questions")?;
+        parse_questions_json(&json_text)?
+    } else if let Some(pred) = args.predicate {
+        let q = DecisionQuestion::predicate(pred)?;
+        build_single_question_map(&args.name, &q)?
+    } else if let Some(options) = args.choice {
+        let q_text = args.question.ok_or_else(|| {
+            CoreError::Usage("--choice requires -q/--question <TEXT>".to_string())
+        })?;
+        let q = DecisionQuestion::choice(q_text, &options)?;
+        build_single_question_map(&args.name, &q)?
+    } else if let Some(levels) = args.score {
+        let q_text = args.question.ok_or_else(|| {
+            CoreError::Usage("--score requires -q/--question <TEXT>".to_string())
+        })?;
+        let q = DecisionQuestion::score(q_text, &levels)?;
+        build_single_question_map(&args.name, &q)?
+    } else if args.question.is_some() {
+        return Err(CoreError::Usage(
+            "--question requires --choice or --score (or use --predicate)".to_string(),
+        ));
+    } else {
+        return Err(CoreError::Usage(
+            "no question provided (use --predicate, --question with --choice/--score, or --questions)"
+                .to_string(),
+        ));
+    };
+
+    let state_text = read_decide_state(args.state.as_deref())?;
+    let cwd = std::env::current_dir()?;
+    let mut loaded_images = Vec::with_capacity(args.images.len());
+    for img_path in &args.images {
+        let loaded = load_image_for_model(img_path, &cwd, None).map_err(CoreError::Usage)?;
+        loaded_images.push(loaded.attachment);
+    }
+
+    if state_text.as_deref().is_none_or(|s| s.trim().is_empty()) && loaded_images.is_empty() {
+        return Err(CoreError::Usage(
+            "no input provided (pipe text to stdin, pass --state, or attach --image)".to_string(),
+        ));
+    }
+
+    let endpoint = resolve_builtin_openrouter_endpoint(auth.get_api_key("openrouter"))?;
+    let request = DecisionRequest {
+        model: &model_ref.model,
+        state_text: state_text.as_deref(),
+        images: &loaded_images,
+        questions: &questions_map,
+        request_timeout: std::time::Duration::from_secs(request_timeout_secs),
+        max_retries,
+    };
+    let result = run_decision(&endpoint, &request).await?;
+    let rendered = if args.raw {
+        serde_json::to_string_pretty(&result.raw)
+    } else {
+        serde_json::to_string_pretty(&result.output)
+    }
+    .map_err(|e| CoreError::Io(e.to_string()))?;
+    println!("{rendered}");
+    Ok(())
+}
+
+fn read_decide_state(state_arg: Option<&str>) -> Result<Option<String>, CoreError> {
+    let stdin_text = if !std::io::stdin().is_terminal() {
+        let mut buf = String::new();
+        std::io::stdin()
+            .read_to_string(&mut buf)
+            .map_err(|e| CoreError::Io(format!("failed to read stdin: {e}")))?;
+        if buf.is_empty() { None } else { Some(buf) }
+    } else {
+        None
+    };
+
+    match (state_arg, stdin_text) {
+        (Some(_), Some(_)) => Err(CoreError::Usage(
+            "cannot specify both --state and piped stdin".to_string(),
+        )),
+        (Some(raw), None) => {
+            if let Some(path) = raw.strip_prefix('@') {
+                let content = std::fs::read_to_string(path).map_err(|e| {
+                    CoreError::Usage(format!("failed to read --state file '{path}': {e}"))
+                })?;
+                Ok(Some(content))
+            } else {
+                Ok(Some(raw.to_string()))
+            }
+        }
+        (None, Some(s)) => Ok(Some(s)),
+        (None, None) => Ok(None),
+    }
+}
+
+fn read_json_arg(raw: &str, flag_name: &str) -> Result<String, CoreError> {
+    let trimmed = raw.trim();
+    if let Some(path) = trimmed.strip_prefix('@') {
+        std::fs::read_to_string(path)
+            .map_err(|e| CoreError::Usage(format!("failed to read {flag_name} file '{path}': {e}")))
+    } else if !trimmed.starts_with('{') && Path::new(trimmed).is_file() {
+        std::fs::read_to_string(trimmed).map_err(|e| {
+            CoreError::Usage(format!("failed to read {flag_name} file '{trimmed}': {e}"))
+        })
+    } else {
+        Ok(trimmed.to_string())
+    }
+}
+
 async fn run_subcommand(cmd: Commands, no_config: bool) -> Result<(), CoreError> {
     match cmd {
         Commands::Auth { action } => match action {
@@ -1479,7 +1727,9 @@ async fn run_subcommand(cmd: Commands, no_config: bool) -> Result<(), CoreError>
             }
             Ok(())
         }
-        Commands::Acp => unreachable!("handled before run_subcommand"),
+        Commands::Acp | Commands::Decide { .. } => {
+            unreachable!("handled before run_subcommand")
+        }
     }
 }
 
