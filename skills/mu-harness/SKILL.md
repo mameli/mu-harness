@@ -5,7 +5,7 @@ description: Operate, configure, troubleshoot, and customize `mu` (`mu-harness`)
 
 # mu-harness (`mu`)
 
-Guide for operating, configuring, and customizing `mu` (`mu-harness`), a minimal native Rust terminal agent (~3.4 MB binary, ~5 ms cold start, single stateless `bash` tool, isolated OAuth credentials, and hermetic CLI mode).
+Guide for operating, configuring, and customizing `mu` (`mu-harness`), a minimal native Rust terminal agent (~3.8 MB binary, ~11 ms cold start, single stateless `bash` tool, isolated OAuth credentials, and hermetic CLI mode).
 
 ## File & State Locations
 

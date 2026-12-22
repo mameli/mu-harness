@@ -4,7 +4,7 @@
 
 # mu-harness (`mu`)
 
-`mu` is a small Rust CLI for calling AI models with your own subscriptions and API providers. It compiles to a single 3.7 MB binary, starts in ~11 ms, and needs no background daemon.
+`mu` is a small Rust CLI for calling AI models with your own subscriptions and API providers. It compiles to a single 3.8 MB binary, starts in ~11 ms, and needs no background daemon.
 
 Think of it as `curl` for LLMs you already pay for. It handles OAuth for OpenAI Codex and GitHub Copilot (including Enterprise), API keys for OpenRouter, and OpenAI-compatible local or hosted endpoints, built for shell pipelines and local apps like [Dimmela](https://github.com/mameli/Dimmela) and [Takku](https://github.com/mameli/Takku).
 
@@ -127,7 +127,7 @@ People often script Node-based coding agents like `pi` in headless mode to reuse
 | Local CPU per one-shot (mean, `n=10`) | 368 ms (Node/JS) | <10 ms (Rust, >35x less) |
 | Peak RAM per one-shot (median) | 134.6 MB | 13.8 MB (10x less) |
 | One-shot (`copilot/gpt-5.6-luna`, reasoning off, `n=10`) | 1.15 s median (1.08 to 1.57 s) | 0.99 s median (0.94 to 1.42 s, -14%) |
-| Runtime and size | Node.js and npm packages | Single binary (3.7 MB) |
+| Runtime and size | Node.js and npm packages | Single binary (3.8 MB) |
 | Hermetic isolation | 8 flags, settings next to auth | `--pipe` (`--no-tools --no-session --no-config`), isolated `auth.json` |
 
 On a single call from a terminal, the ~156 ms wall-time gap is small because model generation dominates. Startup time and memory matter when host apps like Dimmela or Takku spawn `mu` repeatedly, when shell loops run calls in parallel, or inside tight containers and CI runners.
