@@ -31,8 +31,10 @@ pub use models::{
 pub use oauth_codex::{login_codex_headless, login_codex_pkce, resolve_codex_endpoint};
 pub use oauth_copilot::{login_copilot, resolve_copilot_endpoint};
 pub use provider::{
-    BUILTIN_CODING_PLANS, BuiltinCodingPlanProvider, EndpointConfig, ReasoningDialect, WireKind,
-    find_builtin_coding_plan, resolve_builtin_coding_plan_endpoint,
+    BUILTIN_CODING_PLANS, BuiltinCodingPlanProvider, EndpointConfig, OPENCODE_GO_DEFAULT_BASE,
+    ReasoningDialect, WireKind, attach_opencode_session, find_builtin_coding_plan,
+    generate_opencode_session_id, opencode_go_base_url, opencode_go_wire_for_model,
+    resolve_builtin_coding_plan_endpoint, resolve_builtin_opencode_go_endpoint,
     resolve_builtin_openrouter_endpoint,
 };
 pub use sandbox::{SandboxConfig, SandboxMode, SandboxPolicy, SandboxSession};

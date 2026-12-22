@@ -258,6 +258,233 @@ fn builtin_coding_plan_providers_route_and_appear_in_status() {
 }
 
 #[test]
+fn opencode_go_status_routing_session_header_and_discovery() {
+    let server = MockServer::start_queue(vec![
+        // 1. deepseek-v4.1-flash -> /openai/v1/chat/completions
+        MockResponse::sse(&[
+            r#"{"choices":[{"delta":{"content":"chat-ok"},"finish_reason":"stop"}]}"#,
+        ]),
+        // 2. minimax-m3.1-flash -> /openai/v1/chat/completions (not anthropic!)
+        MockResponse::sse(&[
+            r#"{"choices":[{"delta":{"content":"mm31-ok"},"finish_reason":"stop"}]}"#,
+        ]),
+        // 3. minimax-m4 -> /anthropic/v1/messages
+        MockResponse::sse(&[
+            r#"{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}"#,
+            r#"{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"anth-ok"}}"#,
+            r#"{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":2}}"#,
+            r#"{"type":"message_stop"}"#,
+        ]),
+        // 4. gpt-5.6-luna -> /openai/v1/responses
+        MockResponse::sse(&[
+            r#"{"type":"response.output_text.delta","delta":"resp-ok"}"#,
+            r#"{"type":"response.completed","response":{"status":"completed","usage":{"input_tokens":1,"output_tokens":1}}}"#,
+        ]),
+        // 5. models discovery -> /v1/models
+        MockResponse::json(
+            200,
+            &json!({
+                "data": [
+                    {"id": "deepseek-v4.1-flash"},
+                    {"id": "gpt-5.6-luna"}
+                ]
+            }),
+        ),
+        // 6. models discovery error -> static fallback
+        MockResponse::json(500, &json!({"error": "boom"})),
+    ]);
+
+    let env = TestEnv::new();
+
+    // Status: initially signed out
+    let out = env
+        .cmd()
+        .args(["auth", "status", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0));
+    let statuses: Vec<Value> = serde_json::from_slice(&out.stdout).unwrap();
+    let oc = statuses
+        .iter()
+        .find(|s| s["provider"] == "opencode-go")
+        .unwrap();
+    assert_eq!(oc["signed_in"], false);
+    assert_eq!(oc["auth_type"], "api_key");
+
+    // Status: env_api_key when OPENCODE_API_KEY is set
+    let out = env
+        .cmd()
+        .env("OPENCODE_API_KEY", "oc_env_key")
+        .args(["auth", "status", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0));
+    let statuses: Vec<Value> = serde_json::from_slice(&out.stdout).unwrap();
+    let oc = statuses
+        .iter()
+        .find(|s| s["provider"] == "opencode-go")
+        .unwrap();
+    assert_eq!(oc["signed_in"], true);
+    assert_eq!(oc["auth_type"], "env_api_key");
+
+    // Pipe call generates a ses_* x-opencode-session header
+    let out = env
+        .cmd()
+        .env("OPENCODE_API_KEY", "oc_env_key")
+        .env("MU_OPENCODE_GO_BASE_URL", &server.base_url)
+        .args([
+            "--pipe",
+            "-p",
+            "hi",
+            "--model",
+            "opencode-go/deepseek-v4.1-flash",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "chat-ok");
+
+    // Explicit --session propagates verbatim in x-opencode-session
+    let out = env
+        .cmd()
+        .env("OPENCODE_API_KEY", "oc_env_key")
+        .env("MU_OPENCODE_GO_BASE_URL", &server.base_url)
+        .args([
+            "--no-tools",
+            "--no-config",
+            "--session",
+            "my-sess-42",
+            "-p",
+            "hi",
+            "--model",
+            "opencode-go/minimax-m3.1-flash",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "mm31-ok");
+
+    // Stored auth.json key takes precedence over OPENCODE_API_KEY
+    let out = env
+        .cmd()
+        .args(["auth", "login", "opencode-go", "--api-key", "oc_stored_key"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0));
+
+    let out = env
+        .cmd()
+        .env("OPENCODE_API_KEY", "oc_env_key")
+        .env("MU_OPENCODE_GO_BASE_URL", &server.base_url)
+        .args(["--pipe", "-p", "hi", "--model", "opencode-go/minimax-m4"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "anth-ok");
+
+    let out = env
+        .cmd()
+        .env("OPENCODE_API_KEY", "oc_env_key")
+        .env("MU_OPENCODE_GO_BASE_URL", &server.base_url)
+        .args(["--pipe", "-p", "hi", "--model", "opencode-go/gpt-5.6-luna"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "resp-ok");
+
+    // Live model discovery hits /v1/models
+    let out = env
+        .cmd()
+        .env("MU_OPENCODE_GO_BASE_URL", &server.base_url)
+        .args(["models", "--provider", "opencode-go", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0));
+    let models: Vec<Value> = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(models.len(), 2);
+    assert_eq!(models[0]["id"], "opencode-go/deepseek-v4.1-flash");
+    assert_eq!(models[1]["id"], "opencode-go/gpt-5.6-luna");
+
+    // Failed discovery with --refresh falls back to static catalog
+    let out = env
+        .cmd()
+        .env("MU_OPENCODE_GO_BASE_URL", &server.base_url)
+        .args(["models", "--provider", "opencode-go", "--refresh", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0));
+    let fallback: Vec<Value> = serde_json::from_slice(&out.stdout).unwrap();
+    assert!(fallback.len() >= 20);
+    assert!(
+        fallback
+            .iter()
+            .any(|m| m["id"] == "opencode-go/deepseek-v4.1-flash")
+    );
+
+    // print-token returns stored key
+    let out = env
+        .cmd()
+        .args(["auth", "print-token", "opencode-go"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "oc_stored_key");
+
+    // Verify all recorded requests (paths, auth headers, session headers)
+    let reqs = server.recorded();
+    assert_eq!(reqs.len(), 6);
+
+    assert_eq!(reqs[0].path, "/openai/v1/chat/completions");
+    assert_eq!(
+        reqs[0].headers.get("authorization").map(String::as_str),
+        Some("Bearer oc_env_key")
+    );
+    assert!(
+        reqs[0]
+            .headers
+            .get("x-opencode-session")
+            .is_some_and(|v| v.starts_with("ses_") && v.len() > 8)
+    );
+
+    assert_eq!(reqs[1].path, "/openai/v1/chat/completions");
+    assert_eq!(
+        reqs[1].headers.get("x-opencode-session").map(String::as_str),
+        Some("my-sess-42")
+    );
+
+    assert_eq!(reqs[2].path, "/anthropic/v1/messages");
+    assert_eq!(
+        reqs[2].headers.get("authorization").map(String::as_str),
+        Some("Bearer oc_stored_key")
+    );
+    assert!(
+        reqs[2]
+            .headers
+            .get("x-opencode-session")
+            .is_some_and(|v| v.starts_with("ses_"))
+    );
+
+    assert_eq!(reqs[3].path, "/openai/v1/responses");
+    assert_eq!(
+        reqs[3].headers.get("authorization").map(String::as_str),
+        Some("Bearer oc_stored_key")
+    );
+    assert!(
+        reqs[3]
+            .headers
+            .get("x-opencode-session")
+            .is_some_and(|v| v.starts_with("ses_"))
+    );
+
+    assert_eq!(reqs[4].path, "/v1/models");
+    assert_eq!(
+        reqs[4].headers.get("authorization").map(String::as_str),
+        Some("Bearer oc_stored_key")
+    );
+    assert_eq!(reqs[5].path, "/v1/models");
+}
+
+#[test]
 fn pipe_image_flag_attaches_multiple_images_and_rejects_invalid() {
     let server = MockServer::start_queue(vec![MockResponse::sse(&[
         r#"{"choices":[{"delta":{"content":"saw-2"},"finish_reason":"stop"}]}"#,

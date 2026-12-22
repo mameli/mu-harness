@@ -160,6 +160,99 @@ pub async fn stream_completion(
     }
 }
 
+pub const OPENCODE_GO_DEFAULT_BASE: &str = "https://opencode.ai/inference/go";
+
+pub fn opencode_go_base_url() -> String {
+    std::env::var("MU_OPENCODE_GO_BASE_URL")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .map(|s| s.trim_end_matches('/').to_string())
+        .unwrap_or_else(|| OPENCODE_GO_DEFAULT_BASE.to_string())
+}
+
+pub fn opencode_go_wire_for_model(model: &str) -> (WireKind, &'static str) {
+    let m = model.trim().to_ascii_lowercase();
+    if m.starts_with("claude-")
+        || matches!(
+            m.as_str(),
+            "minimax-m3"
+                | "minimax-m4"
+                | "qwen3.7-plus"
+                | "qwen3.8-flash"
+                | "qwen3.8-max"
+                | "qwen4-max"
+        )
+    {
+        (WireKind::AnthropicMessages, "/anthropic")
+    } else if m.starts_with("gpt-5")
+        || m.starts_with("gpt-6")
+        || m.starts_with("grok-")
+        || m.starts_with("muse-")
+        || m.starts_with("subq-")
+    {
+        (WireKind::OpenaiResponses, "/openai/v1")
+    } else {
+        (WireKind::OpenaiChatCompletions, "/openai/v1")
+    }
+}
+
+pub fn generate_opencode_session_id() -> String {
+    let mut buf = [0u8; 16];
+    let _ = getrandom::getrandom(&mut buf);
+    let mut hex = String::with_capacity(buf.len() * 2);
+    for b in buf {
+        hex.push_str(&format!("{b:02x}"));
+    }
+    format!("ses_{hex}")
+}
+
+pub fn attach_opencode_session(endpoint: &mut EndpointConfig, session_id: &str) {
+    if endpoint.provider_name != "opencode-go" {
+        return;
+    }
+    let trimmed = session_id.trim();
+    if trimmed.is_empty() {
+        return;
+    }
+    endpoint
+        .extra_headers
+        .retain(|(k, _)| !k.eq_ignore_ascii_case("x-opencode-session"));
+    endpoint
+        .extra_headers
+        .push(("x-opencode-session".to_string(), trimmed.to_string()));
+}
+
+pub fn resolve_builtin_opencode_go_endpoint(
+    stored_api_key: Option<String>,
+    model: &str,
+) -> Result<EndpointConfig, CoreError> {
+    let api_key = stored_api_key
+        .or_else(|| {
+            std::env::var("OPENCODE_API_KEY")
+                .ok()
+                .filter(|s| !s.trim().is_empty())
+        })
+        .ok_or_else(|| {
+            CoreError::Auth(
+                "missing OpenCode Go API key (set OPENCODE_API_KEY or run `mu auth login opencode-go`)"
+                    .to_string(),
+            )
+        })?;
+
+    let (wire, suffix) = opencode_go_wire_for_model(model);
+    let base_url = format!("{}{suffix}", opencode_go_base_url());
+
+    Ok(EndpointConfig {
+        provider_name: "opencode-go".to_string(),
+        base_url,
+        wire,
+        bearer_token: Some(api_key),
+        extra_headers: Vec::new(),
+        is_openrouter: false,
+        reasoning_dialect: ReasoningDialect::Auto,
+    })
+}
+
 pub fn resolve_builtin_openrouter_endpoint(
     stored_api_key: Option<String>,
 ) -> Result<EndpointConfig, CoreError> {

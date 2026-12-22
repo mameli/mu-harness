@@ -2,7 +2,7 @@ use crate::{resolve_endpoint_for_model, resolve_model_spec};
 use mu_core::{
     AgentOptions, AuthStore, Config, CoreError, Event, ImageAttachment, JsonSchemaFormat, Message,
     ModelInfo, ModelRef, ReasoningLevel, Role, SandboxMode, SandboxPolicy, SandboxSession,
-    SessionHandle, list_models_with_options, run_agent_turn_with_cancel,
+    SessionHandle, attach_opencode_session, list_models_with_options, run_agent_turn_with_cancel,
 };
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -230,7 +230,7 @@ async fn create_session_state(
         .reasoning
         .or(suffix_reasoning)
         .or(config.default_reasoning);
-    let endpoint = resolve_endpoint_for_model(config, auth, &model_ref).await?;
+    let mut endpoint = resolve_endpoint_for_model(config, auth, &model_ref).await?;
 
     let sandbox = if defaults.no_tools {
         None
@@ -251,6 +251,7 @@ async fn create_session_state(
             std::process::id(),
             mu_core::now_unix_secs()
         );
+        attach_opencode_session(&mut endpoint, &synthetic_id);
         return Ok((
             synthetic_id,
             AcpSession {
@@ -293,6 +294,7 @@ async fn create_session_state(
         .as_ref()
         .map(|h| h.id.clone())
         .unwrap_or_default();
+    attach_opencode_session(&mut endpoint, &session_id);
     Ok((
         session_id,
         AcpSession {
@@ -526,7 +528,8 @@ pub async fn run_acp_server(defaults: AcpDefaults) -> Result<(), CoreError> {
                 match resolve_model_spec(model_id, &config, &auth).await {
                     Ok((new_ref, suffix_reasoning)) => {
                         match resolve_endpoint_for_model(&config, &auth, &new_ref).await {
-                            Ok(new_ep) => {
+                            Ok(mut new_ep) => {
+                                attach_opencode_session(&mut new_ep, session_id);
                                 let mut guard = sessions.lock().await;
                                 let Some(sess) = guard.get_mut(session_id) else {
                                     send_error(&out_tx, id, -32002, "session not found");

@@ -157,6 +157,7 @@ pub enum Event {
 | `codex` | OpenAI OAuth (PKCE localhost + `--device` / paste fallback) | `openai-responses` | Uses ChatGPT/Codex backend subscription |
 | `copilot` | GitHub OAuth Device Flow | `openai-chat-completions` | Exchanges GitHub OAuth token for short-lived Copilot session token |
 | `openrouter` | API key (`auth.json` or `OPENROUTER_API_KEY`) | `openai-chat-completions` | Multi-model API gateway |
+| `opencode-go` | API key (`auth.json` or `OPENCODE_API_KEY`) | per-model (`openai-chat-completions` / `openai-responses` / `anthropic-messages`) | OpenCode Go subscription (`MU_OPENCODE_GO_BASE_URL` override, sends `x-opencode-session`, discovers models via `/v1/models`) |
 | `zai` | API key (`auth.json` or `ZAI_API_KEY`) | `openai-chat-completions` | Z.ai Coding Plan (`MU_ZAI_BASE_URL` override) |
 | `minimax` | API key (`auth.json` or `MINIMAX_API_KEY`) | `anthropic-messages` | MiniMax Coding Plan (`MU_MINIMAX_BASE_URL` override) |
 | `kimi` | API key (`auth.json` or `KIMI_API_KEY`) | `anthropic-messages` | Kimi Code (`MU_KIMI_BASE_URL` override) |

@@ -16,7 +16,7 @@ What it focuses on:
 - Hermetic pipe mode (`--pipe`), shorthand for `--no-tools --no-session --no-config`. Only the model response goes to `stdout`, with zero disk writes.
 - Isolated credentials in `~/.config/mu-harness/auth.json` (`0600`). OAuth providers (`codex`, `copilot`) never fall back to ambient environment variables.
 - Automation controls: connect and stream-idle timeouts (`--timeout`), exponential-backoff retries on transient `429`/`5xx`/network errors (`--retries`), structured output via `--json-schema`, `--max-tokens` / `--temperature`, repeatable `--image`, `--jsonl` event streaming, `--max-turns`, and `cached_tokens` tracking.
-- Third-party coding plans and custom providers: built-in presets for `zai`, `minimax`, and `kimi` alongside `codex`, `copilot`, and `openrouter`; `anthropic-messages` wire adapter (API-key / coding-plan endpoints only); custom `headers` and `reasoning_dialect` in `config.toml`; and an optional `mu acp` JSON-RPC 2.0 server over `stdio`.
+- Third-party coding plans and custom providers: built-in presets for `opencode-go`, `zai`, `minimax`, and `kimi` alongside `codex`, `copilot`, and `openrouter`; `anthropic-messages` wire adapter (API-key / coding-plan endpoints only); custom `headers` and `reasoning_dialect` in `config.toml`; and an optional `mu acp` JSON-RPC 2.0 server over `stdio`.
 
 `mu` also includes a basic `bash` + `view_image` agent loop, optional OS sandboxing (`sandbox-exec` / `bwrap`), an inline terminal UI, and append-only JSONL sessions. There are no file-editing tools (`read`/`edit`/`patch`), no plugin runtime, and no MCP client. For daily coding or multi-file refactors, use [Pi](https://pi.dev/), Claude Code, or Codex.
 
@@ -43,6 +43,7 @@ mu auth login codex                                 # OpenAI / ChatGPT Codex OAu
 mu auth login copilot                               # GitHub Copilot Device Flow
 mu auth login copilot --enterprise company.ghe.com  # GitHub Copilot Enterprise
 mu auth login openrouter                            # OpenRouter API key
+mu auth login opencode-go                           # OpenCode Go API key (or OPENCODE_API_KEY)
 ```
 
 Run one-shot calls in scripts or pipes:

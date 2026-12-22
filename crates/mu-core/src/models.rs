@@ -4,7 +4,7 @@ use crate::error::CoreError;
 use crate::oauth_codex::resolve_codex_endpoint;
 use crate::oauth_copilot::resolve_copilot_endpoint;
 use crate::paths;
-use crate::provider::BUILTIN_CODING_PLANS;
+use crate::provider::{BUILTIN_CODING_PLANS, opencode_go_base_url};
 use futures_util::future::join_all;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -124,6 +124,44 @@ pub fn static_copilot_models() -> Vec<ModelInfo> {
     .collect()
 }
 
+pub fn static_opencode_go_models() -> Vec<ModelInfo> {
+    [
+        "deepseek-v4-pro",
+        "deepseek-v4.1-flash",
+        "glm-5.4",
+        "glm-5.3",
+        "glm-5.3-flash",
+        "kimi-k3",
+        "kimi-k3.1-pro",
+        "minimax-m3",
+        "minimax-m3.1-flash",
+        "minimax-m4",
+        "claude-haiku-5-5",
+        "qwen3.7-plus",
+        "qwen3.8-flash",
+        "qwen3.8-max",
+        "qwen4-max",
+        "gpt-5.6-luna",
+        "gpt-6-luna",
+        "grok-4.7",
+        "mimo-v2.6-pro",
+        "mimo-v2.6-flash",
+        "longcat-2.5",
+        "hy4",
+        "hy4-flash",
+        "step-5",
+        "beam-contributor",
+        "iceman-contributor-free",
+        "muse-ember-1.1-free",
+        "muse-spark-1.2-contributor",
+        "muse-spark-1.3-contributor",
+        "subq-savant-1.4-free",
+    ]
+    .into_iter()
+    .map(|m| ModelInfo::new("opencode-go", m))
+    .collect()
+}
+
 pub fn static_coding_plan_models(provider: &str) -> Vec<ModelInfo> {
     let models: &[&str] = match provider {
         "zai" => &["glm-5", "glm-4.7", "glm-4.6"],
@@ -235,6 +273,33 @@ pub async fn list_models_with_options(
                         .unwrap_or_default();
                     let should_cache = !models.is_empty();
                     (cache_key, models, should_cache)
+                }));
+            }
+        }
+    }
+
+    if include("opencode-go") && !config.providers.contains_key("opencode-go") {
+        let api_key = auth.get_api_key("opencode-go").or_else(|| {
+            std::env::var("OPENCODE_API_KEY")
+                .ok()
+                .filter(|s| !s.trim().is_empty())
+        });
+        if let Some(api_key) = api_key {
+            let base = format!("{}/v1", opencode_go_base_url());
+            let cache_key = format!("opencode-go@{base}");
+            if let Some(hit) = cached_or_fetch(&cache, &cache_key) {
+                tasks.push(Box::pin(async move { (cache_key, hit, false) }));
+            } else {
+                let client_ref = &client;
+                tasks.push(Box::pin(async move {
+                    let fetched =
+                        fetch_openai_models(client_ref, &base, Some(&api_key), "opencode-go")
+                            .await
+                            .ok();
+                    match fetched {
+                        Some(models) if !models.is_empty() => (cache_key, models, true),
+                        _ => (cache_key, static_opencode_go_models(), false),
+                    }
                 }));
             }
         }

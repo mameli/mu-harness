@@ -6,9 +6,10 @@ use clap::{Parser, Subcommand};
 use mu_core::{
     AgentOptions, AuthStore, Config, CoreError, EndpointConfig, Event, ImageAttachment,
     JsonSchemaFormat, Message, ModelRef, ReasoningLevel, Role, SandboxMode, SandboxPolicy,
-    SandboxSession, SessionHandle, compact_conversation, list_models_with_options,
-    load_image_for_model, login_codex_headless, login_codex_pkce, login_copilot,
-    resolve_builtin_coding_plan_endpoint, resolve_builtin_openrouter_endpoint,
+    SandboxSession, SessionHandle, attach_opencode_session, compact_conversation,
+    generate_opencode_session_id, list_models_with_options, load_image_for_model,
+    login_codex_headless, login_codex_pkce, login_copilot, resolve_builtin_coding_plan_endpoint,
+    resolve_builtin_opencode_go_endpoint, resolve_builtin_openrouter_endpoint,
     resolve_codex_endpoint, resolve_copilot_endpoint, resolve_model_fuzzy, run_agent_turn,
     run_agent_turn_with_images, run_bash, run_bash_with_sandbox,
 };
@@ -268,6 +269,7 @@ async fn resolve_endpoint_for_model(
 
     match model_ref.provider.as_str() {
         "openrouter" => resolve_builtin_openrouter_endpoint(stored_key),
+        "opencode-go" => resolve_builtin_opencode_go_endpoint(stored_key, &model_ref.model),
         "codex" => resolve_codex_endpoint().await,
         "copilot" => resolve_copilot_endpoint(Some(&model_ref.model)).await,
         other => Err(CoreError::Usage(format!("unknown provider '{other}'"))),
@@ -464,7 +466,7 @@ async fn run(mut cli: Cli) -> Result<(), CoreError> {
 
     let system_prompt = resolve_system_prompt(cli.system_prompt.as_deref())?;
     let append_system_prompt = resolve_append_system_prompts(&cli.append_system_prompt)?;
-    let endpoint = resolve_endpoint_for_model(&config, &auth, &model_ref).await?;
+    let mut endpoint = resolve_endpoint_for_model(&config, &auth, &model_ref).await?;
 
     let (mut session_handle, mut messages): (Option<SessionHandle>, Vec<Message>) =
         if cli.no_session {
@@ -498,6 +500,12 @@ async fn run(mut cli: Cli) -> Result<(), CoreError> {
                 Vec::new(),
             )
         };
+
+    let opencode_session_id = session_handle
+        .as_ref()
+        .map(|h| h.id.clone())
+        .unwrap_or_else(generate_opencode_session_id);
+    attach_opencode_session(&mut endpoint, &opencode_session_id);
 
     let mut opts = AgentOptions {
         endpoint,
@@ -696,7 +704,11 @@ async fn handle_slash_command(
         "/clear" => {
             messages.clear();
             if !no_session {
-                *session_handle = Some(SessionHandle::create_new(&opts.cwd, &model_ref.display())?);
+                let h = SessionHandle::create_new(&opts.cwd, &model_ref.display())?;
+                attach_opencode_session(&mut opts.endpoint, &h.id);
+                *session_handle = Some(h);
+            } else {
+                attach_opencode_session(&mut opts.endpoint, &generate_opencode_session_id());
             }
             eprintln!("context cleared");
             Ok(SlashOutcome::Handled)
@@ -719,6 +731,7 @@ async fn handle_slash_command(
             let (handle, loaded) =
                 SessionHandle::open_or_create(&chosen, &opts.cwd, &model_ref.display())?;
             eprintln!("resumed session {} ({} messages)", handle.id, loaded.len());
+            attach_opencode_session(&mut opts.endpoint, &handle.id);
             *session_handle = Some(handle);
             *messages = loaded;
             Ok(SlashOutcome::Handled)
@@ -794,7 +807,19 @@ async fn handle_slash_command(
                 }
             };
             let (new_ref, suffix_reasoning) = resolve_model_spec(&chosen, config, &auth).await?;
-            let new_ep = resolve_endpoint_for_model(config, &auth, &new_ref).await?;
+            let mut new_ep = resolve_endpoint_for_model(config, &auth, &new_ref).await?;
+            let sid = session_handle
+                .as_ref()
+                .map(|h| h.id.clone())
+                .or_else(|| {
+                    opts.endpoint
+                        .extra_headers
+                        .iter()
+                        .find(|(k, _)| k.eq_ignore_ascii_case("x-opencode-session"))
+                        .map(|(_, v)| v.clone())
+                })
+                .unwrap_or_else(generate_opencode_session_id);
+            attach_opencode_session(&mut new_ep, &sid);
             opts.endpoint = new_ep;
             opts.model = new_ref.model.clone();
             if let Some(level) = suffix_reasoning {
