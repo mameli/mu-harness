@@ -1,13 +1,14 @@
 use crate::auth::{AuthEntry, AuthStore, now_unix_secs};
 use crate::error::CoreError;
+use crate::oauth_common::{
+    DevicePollBody, REFRESH_SAFETY_MARGIN_SECS, oauth_http_client, poll_device_token,
+};
 use crate::provider::{EndpointConfig, ReasoningDialect, WireKind};
 use serde::Deserialize;
 use serde_json::json;
-use std::time::Duration;
 
 const COPILOT_CLIENT_ID: &str = "Iv1.b507a08c87ecfe98";
 const DEFAULT_COPILOT_API_BASE: &str = "https://api.individual.githubcopilot.com";
-const REFRESH_SAFETY_MARGIN_SECS: u64 = 60;
 
 #[derive(Debug, Deserialize)]
 struct DeviceCodeResponse {
@@ -21,13 +22,6 @@ struct DeviceCodeResponse {
 
 fn default_interval() -> u64 {
     5
-}
-
-#[derive(Debug, Deserialize)]
-struct DeviceTokenResponse {
-    access_token: Option<String>,
-    error: Option<String>,
-    error_description: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -162,9 +156,7 @@ where
         None => None,
     };
 
-    let client = reqwest::Client::builder()
-        .build()
-        .map_err(|e| CoreError::Network(format!("failed to initialize HTTP client: {e}")))?;
+    let client = oauth_http_client()?;
 
     let gh_base = github_base_url(normalized_domain.as_deref());
     let device_url = format!("{gh_base}/login/device/code");
@@ -192,62 +184,24 @@ where
     on_device_code(&device.verification_uri, &device.user_code);
 
     let token_url = format!("{gh_base}/login/oauth/access_token");
-    let deadline = now_unix_secs() + device.expires_in;
-    let poll_override_ms = std::env::var("MU_OAUTH_POLL_MS")
-        .ok()
-        .and_then(|v| v.parse::<u64>().ok());
-    let mut interval_ms = poll_override_ms.unwrap_or(device.interval.max(1) * 1000);
-
-    let github_token = loop {
-        if now_unix_secs() > deadline {
-            return Err(CoreError::Auth(
-                "copilot device login expired before authorization".to_string(),
-            ));
-        }
-
-        tokio::time::sleep(Duration::from_millis(interval_ms)).await;
-
-        let poll_resp = client
-            .post(&token_url)
-            .header("Accept", "application/json")
-            .header("User-Agent", "GitHubCopilotChat/0.35.0")
-            .json(&json!({
-                "client_id": COPILOT_CLIENT_ID,
-                "device_code": device.device_code,
-                "grant_type": "urn:ietf:params:oauth:grant-type:device_code",
-            }))
-            .send()
-            .await
-            .map_err(|e| CoreError::Network(format!("copilot token poll failed: {e}")))?;
-
-        let parsed: DeviceTokenResponse = poll_resp
-            .json()
-            .await
-            .map_err(|e| CoreError::Auth(format!("invalid copilot poll response: {e}")))?;
-
-        if let Some(tok) = parsed.access_token {
-            break tok;
-        }
-
-        match parsed.error.as_deref() {
-            Some("authorization_pending") => continue,
-            Some("slow_down") => {
-                if poll_override_ms.is_none() {
-                    interval_ms += 5000;
-                }
-                continue;
-            }
-            Some(err) => {
-                let desc = parsed.error_description.unwrap_or_else(|| err.to_string());
-                return Err(CoreError::Auth(format!("copilot login failed: {desc}")));
-            }
-            None => {
-                return Err(CoreError::Auth(
-                    "copilot login returned neither token nor error".to_string(),
-                ));
-            }
-        }
-    };
+    let parsed = poll_device_token(
+        &client,
+        "copilot",
+        &token_url,
+        DevicePollBody::Json(json!({
+            "client_id": COPILOT_CLIENT_ID,
+            "device_code": device.device_code,
+            "grant_type": "urn:ietf:params:oauth:grant-type:device_code",
+        })),
+        Some("GitHubCopilotChat/0.35.0"),
+        device.expires_in,
+        device.interval,
+    )
+    .await?;
+    let github_token = parsed
+        .access_token
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| CoreError::Auth("copilot login returned empty access_token".to_string()))?;
 
     let exchanged =
         exchange_copilot_token(&client, &github_token, normalized_domain.as_deref()).await?;

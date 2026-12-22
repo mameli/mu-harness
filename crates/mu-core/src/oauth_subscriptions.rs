@@ -1,9 +1,11 @@
 use crate::auth::{AuthEntry, AuthStore, now_unix_secs};
 use crate::error::CoreError;
+use crate::oauth_common::{
+    DevicePollBody, DevicePollResponse, RefreshedOauth, env_url, get_or_refresh_oauth,
+    oauth_http_client, poll_device_token,
+};
 use crate::provider::{EndpointConfig, ReasoningDialect, WireKind};
 use serde::Deserialize;
-use std::future::Future;
-use std::time::Duration;
 
 const XAI_CLIENT_ID: &str = "b1a00492-073a-47ea-816f-4c329264a828";
 const XAI_SCOPE: &str = "openid profile email offline_access grok-cli:access api:access";
@@ -19,10 +21,7 @@ const KIMI_CLIENT_ID: &str = "17e5f671-d194-4dfb-9706-5516cb48c098";
 const DEFAULT_KIMI_AUTH_BASE: &str = "https://auth.kimi.com";
 const DEFAULT_KIMI_API_BASE: &str = "https://api.kimi.com/coding";
 
-const REFRESH_SAFETY_MARGIN_SECS: u64 = 60;
 const DEFAULT_EXPIRES_IN_SECS: u64 = 3600;
-const DEFAULT_POLL_INTERVAL_SECS: u64 = 5;
-const DEFAULT_DEVICE_EXPIRES_IN_SECS: u64 = 15 * 60;
 
 #[derive(Debug, Deserialize)]
 struct DeviceCodeResponse {
@@ -38,30 +37,14 @@ struct DeviceCodeResponse {
 }
 
 fn default_expires_in() -> u64 {
-    DEFAULT_DEVICE_EXPIRES_IN_SECS
+    15 * 60
 }
 
 fn default_interval() -> u64 {
-    DEFAULT_POLL_INTERVAL_SECS
+    5
 }
 
-#[derive(Debug, Deserialize)]
-struct OAuthTokenResponse {
-    #[serde(default)]
-    access_token: Option<String>,
-    #[serde(default)]
-    refresh_token: Option<String>,
-    #[serde(default)]
-    expires_in: Option<u64>,
-    #[serde(default)]
-    error: Option<String>,
-    #[serde(default)]
-    error_description: Option<String>,
-    #[serde(default)]
-    interval: Option<u64>,
-}
-
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Default, Deserialize)]
 struct MetaMintResponse {
     #[serde(default)]
     api_key: Option<String>,
@@ -75,14 +58,6 @@ struct MetaMintResponse {
     detail: Option<String>,
     #[serde(default)]
     message: Option<String>,
-}
-
-fn env_url(var: &str, default: &str) -> String {
-    std::env::var(var)
-        .ok()
-        .filter(|s| !s.trim().is_empty())
-        .map(|s| s.trim_end_matches('/').to_string())
-        .unwrap_or_else(|| default.to_string())
 }
 
 pub fn xai_api_base() -> String {
@@ -122,13 +97,6 @@ fn kimi_auth_base() -> String {
     env_url("MU_KIMI_AUTH_URL", DEFAULT_KIMI_AUTH_BASE)
 }
 
-fn http_client() -> Result<reqwest::Client, CoreError> {
-    reqwest::Client::builder()
-        .timeout(Duration::from_secs(30))
-        .build()
-        .map_err(|e| CoreError::Network(format!("failed to initialize HTTP client: {e}")))
-}
-
 fn validate_verification_uri(raw: &str, provider: &str) -> Result<String, CoreError> {
     let trimmed = raw.trim();
     if trimmed.starts_with("https://")
@@ -143,16 +111,22 @@ fn validate_verification_uri(raw: &str, provider: &str) -> Result<String, CoreEr
     }
 }
 
-async fn start_device_flow(
+async fn run_device_code_flow<F>(
     client: &reqwest::Client,
     provider: &str,
-    url: &str,
-    form: &[(&str, &str)],
-) -> Result<DeviceCodeResponse, CoreError> {
+    device_url: &str,
+    token_url: &str,
+    client_id: &str,
+    start_form: &[(&str, &str)],
+    mut on_device_code: F,
+) -> Result<DevicePollResponse, CoreError>
+where
+    F: FnMut(&str, &str),
+{
     let resp = client
-        .post(url)
+        .post(device_url)
         .header("Accept", "application/json")
-        .form(form)
+        .form(start_form)
         .send()
         .await
         .map_err(|e| CoreError::Network(format!("{provider} device code request failed: {e}")))?;
@@ -170,111 +144,48 @@ async fn start_device_flow(
         )));
     }
 
-    resp.json::<DeviceCodeResponse>()
+    let device: DeviceCodeResponse = resp
+        .json()
         .await
-        .map_err(|e| CoreError::Auth(format!("invalid {provider} device code response: {e}")))
-}
+        .map_err(|e| CoreError::Auth(format!("invalid {provider} device code response: {e}")))?;
 
-async fn poll_device_token(
-    client: &reqwest::Client,
-    provider: &str,
-    token_url: &str,
-    client_id: &str,
-    device: &DeviceCodeResponse,
-) -> Result<OAuthTokenResponse, CoreError> {
-    let deadline = now_unix_secs() + device.expires_in.max(1);
-    let poll_override_ms = std::env::var("MU_OAUTH_POLL_MS")
-        .ok()
-        .and_then(|v| v.parse::<u64>().ok());
-    let mut interval_ms = poll_override_ms.unwrap_or(device.interval.max(1) * 1000);
+    let raw_uri = device
+        .verification_uri_complete
+        .as_deref()
+        .unwrap_or(&device.verification_uri);
+    let uri = validate_verification_uri(raw_uri, provider)?;
+    on_device_code(&uri, &device.user_code);
 
-    loop {
-        if now_unix_secs() > deadline {
-            return Err(CoreError::Auth(format!(
-                "{provider} device authorization expired before completion"
-            )));
-        }
-
-        tokio::time::sleep(Duration::from_millis(interval_ms)).await;
-
-        let resp = client
-            .post(token_url)
-            .header("Accept", "application/json")
-            .form(&[
-                ("grant_type", "urn:ietf:params:oauth:grant-type:device_code"),
-                ("client_id", client_id),
-                ("device_code", device.device_code.as_str()),
-            ])
-            .send()
-            .await
-            .map_err(|e| CoreError::Network(format!("{provider} token poll failed: {e}")))?;
-
-        let status = resp.status();
-        let parsed: OAuthTokenResponse = resp
-            .json()
-            .await
-            .map_err(|e| CoreError::Auth(format!("invalid {provider} poll response: {e}")))?;
-
-        if status.is_success() && parsed.access_token.as_deref().is_some_and(|t| !t.is_empty()) {
-            return Ok(parsed);
-        }
-
-        match parsed.error.as_deref() {
-            Some("authorization_pending") => continue,
-            Some("slow_down") => {
-                if poll_override_ms.is_none() {
-                    if let Some(secs) = parsed.interval.filter(|&s| s > 0) {
-                        interval_ms = secs * 1000;
-                    } else {
-                        interval_ms += 5000;
-                    }
-                }
-                continue;
-            }
-            Some("access_denied") | Some("authorization_denied") => {
-                return Err(CoreError::Auth(format!(
-                    "{provider} device authorization was denied"
-                )));
-            }
-            Some("expired_token") => {
-                return Err(CoreError::Auth(format!(
-                    "{provider} device authorization expired; run `mu auth login {provider}` again"
-                )));
-            }
-            Some(err) => {
-                let desc = parsed
-                    .error_description
-                    .filter(|s| !s.trim().is_empty())
-                    .map(|s| format!(": {s}"))
-                    .unwrap_or_default();
-                return Err(CoreError::Auth(format!(
-                    "{provider} login failed ({err}){desc}"
-                )));
-            }
-            None => {
-                return Err(CoreError::Auth(format!(
-                    "{provider} token poll failed with HTTP {}",
-                    status.as_u16()
-                )));
-            }
-        }
-    }
+    poll_device_token(
+        client,
+        provider,
+        token_url,
+        DevicePollBody::Form(&[
+            ("grant_type", "urn:ietf:params:oauth:grant-type:device_code"),
+            ("client_id", client_id),
+            ("device_code", device.device_code.as_str()),
+        ]),
+        None,
+        device.expires_in,
+        device.interval,
+    )
+    .await
 }
 
 async fn refresh_form_token(
-    client: &reqwest::Client,
     provider: &str,
     token_url: &str,
     client_id: &str,
-    previous_refresh: &str,
-) -> Result<(String, String, u64), CoreError> {
+    previous_refresh: String,
+) -> Result<RefreshedOauth, CoreError> {
+    let client = oauth_http_client()?;
     let resp = client
         .post(token_url)
         .header("Accept", "application/json")
         .form(&[
             ("grant_type", "refresh_token"),
             ("client_id", client_id),
-            ("refresh_token", previous_refresh),
+            ("refresh_token", previous_refresh.as_str()),
         ])
         .send()
         .await
@@ -294,126 +205,42 @@ async fn refresh_form_token(
         )));
     }
 
-    let parsed: OAuthTokenResponse = resp
+    let parsed: DevicePollResponse = resp
         .json()
         .await
         .map_err(|e| CoreError::Auth(format!("invalid {provider} refresh response: {e}")))?;
-    let access = parsed
+    let access_token = parsed
         .access_token
         .filter(|s| !s.is_empty())
-        .ok_or_else(|| CoreError::Auth(format!("{provider} refresh response missing access_token")))?;
-    let refresh = parsed
+        .ok_or_else(|| {
+            CoreError::Auth(format!("{provider} refresh response missing access_token"))
+        })?;
+    let refresh_token = parsed
         .refresh_token
         .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| previous_refresh.to_string());
-    let expires_at =
-        now_unix_secs() + parsed.expires_in.filter(|&s| s > 0).unwrap_or(DEFAULT_EXPIRES_IN_SECS);
-    Ok((access, refresh, expires_at))
-}
-
-/// Double-checked locked lookup and refresh for any `AuthEntry::Oauth` provider.
-async fn get_or_refresh_oauth_token<F, Fut>(
-    provider: &str,
-    refresh_fn: F,
-) -> Result<String, CoreError>
-where
-    F: FnOnce(String) -> Fut,
-    Fut: Future<Output = Result<(String, String, u64), CoreError>>,
-{
-    let store = AuthStore::load()?;
-    let now = now_unix_secs();
-
-    if let Some(AuthEntry::Oauth {
+        .unwrap_or(previous_refresh);
+    let expires_at = now_unix_secs()
+        + parsed
+            .expires_in
+            .filter(|&s| s > 0)
+            .unwrap_or(DEFAULT_EXPIRES_IN_SECS);
+    Ok(RefreshedOauth {
         access_token,
+        refresh_token,
         expires_at,
-        ..
-    }) = store.providers.get(provider)
-        && now + REFRESH_SAFETY_MARGIN_SECS < *expires_at
-    {
-        return Ok(access_token.clone());
-    }
-
-    let guard = AuthStore::acquire_lock()?;
-    let mut store = AuthStore::load()?;
-    let now = now_unix_secs();
-
-    let refresh_token = match store.providers.get(provider) {
-        Some(AuthEntry::Oauth {
-            access_token,
-            expires_at,
-            ..
-        }) if now + REFRESH_SAFETY_MARGIN_SECS < *expires_at => {
-            return Ok(access_token.clone());
-        }
-        Some(AuthEntry::Oauth { refresh_token, .. }) => refresh_token.clone(),
-        _ => {
-            return Err(CoreError::Auth(format!(
-                "not signed in to {provider} (run `mu auth login {provider}`)"
-            )));
-        }
-    };
-
-    let (new_access, new_refresh, new_expires_at) = refresh_fn(refresh_token).await?;
-    store.providers.insert(
-        provider.to_string(),
-        AuthEntry::Oauth {
-            access_token: new_access.clone(),
-            refresh_token: new_refresh,
-            expires_at: new_expires_at,
-            account_id: None,
-        },
-    );
-    store.save_locked(&guard)?;
-    Ok(new_access)
+        account_id: None,
+    })
 }
 
-// ---------------------------------------------------------------------------
-// xAI (SuperGrok / X Premium)
-// ---------------------------------------------------------------------------
-
-pub async fn login_xai<F>(mut on_device_code: F) -> Result<(), CoreError>
-where
-    F: FnMut(&str, &str),
-{
-    let client = http_client()?;
-    let auth_base = xai_auth_base();
-    let device_url = format!("{auth_base}/oauth2/device/code");
-    let token_url = format!("{auth_base}/oauth2/token");
-
-    let device = start_device_flow(
-        &client,
-        "xai",
-        &device_url,
-        &[
-            ("client_id", XAI_CLIENT_ID),
-            ("scope", XAI_SCOPE),
-            ("referrer", "mu"),
-        ],
-    )
-    .await?;
-
-    let raw_uri = device
-        .verification_uri_complete
-        .as_deref()
-        .unwrap_or(&device.verification_uri);
-    let uri = validate_verification_uri(raw_uri, "xai")?;
-    on_device_code(&uri, &device.user_code);
-
-    let tok = poll_device_token(&client, "xai", &token_url, XAI_CLIENT_ID, &device).await?;
-    let access_token = tok
-        .access_token
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| CoreError::Auth("xai token response missing access_token".to_string()))?;
-    let refresh_token = tok
-        .refresh_token
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| CoreError::Auth("xai token response missing refresh_token".to_string()))?;
-    let expires_at =
-        now_unix_secs() + tok.expires_in.filter(|&s| s > 0).unwrap_or(DEFAULT_EXPIRES_IN_SECS);
-
+fn save_oauth_entry(
+    provider: &str,
+    access_token: String,
+    refresh_token: String,
+    expires_at: u64,
+) -> Result<(), CoreError> {
     AuthStore::update(|store| {
         store.providers.insert(
-            "xai".to_string(),
+            provider.to_string(),
             AuthEntry::Oauth {
                 access_token,
                 refresh_token,
@@ -425,23 +252,87 @@ where
     })
 }
 
-pub async fn resolve_xai_endpoint() -> Result<EndpointConfig, CoreError> {
-    let token = get_or_refresh_oauth_token("xai", |refresh_token| async move {
-        let client = http_client()?;
-        let token_url = format!("{}/oauth2/token", xai_auth_base());
-        refresh_form_token(&client, "xai", &token_url, XAI_CLIENT_ID, &refresh_token).await
-    })
-    .await?;
-
-    Ok(EndpointConfig {
-        provider_name: "xai".to_string(),
-        base_url: xai_api_base(),
-        wire: WireKind::OpenaiResponses,
+fn oauth_endpoint(provider: &str, base_url: String, wire: WireKind, token: String) -> EndpointConfig {
+    EndpointConfig {
+        provider_name: provider.to_string(),
+        base_url,
+        wire,
         bearer_token: Some(token),
         extra_headers: Vec::new(),
         is_openrouter: false,
         reasoning_dialect: ReasoningDialect::Auto,
+    }
+}
+
+async fn login_standard_oauth<F>(
+    provider: &str,
+    device_url: String,
+    token_url: String,
+    client_id: &str,
+    start_form: &[(&str, &str)],
+    on_device_code: F,
+) -> Result<(), CoreError>
+where
+    F: FnMut(&str, &str),
+{
+    let client = oauth_http_client()?;
+    let tok = run_device_code_flow(
+        &client,
+        provider,
+        &device_url,
+        &token_url,
+        client_id,
+        start_form,
+        on_device_code,
+    )
+    .await?;
+    let access_token = tok
+        .access_token
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| CoreError::Auth(format!("{provider} token response missing access_token")))?;
+    let refresh_token = tok
+        .refresh_token
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| CoreError::Auth(format!("{provider} token response missing refresh_token")))?;
+    let expires_at = now_unix_secs()
+        + tok
+            .expires_in
+            .filter(|&s| s > 0)
+            .unwrap_or(DEFAULT_EXPIRES_IN_SECS);
+    save_oauth_entry(provider, access_token, refresh_token, expires_at)
+}
+
+// ---------------------------------------------------------------------------
+// xAI (SuperGrok / X Premium)
+// ---------------------------------------------------------------------------
+
+pub async fn login_xai<F>(on_device_code: F) -> Result<(), CoreError>
+where
+    F: FnMut(&str, &str),
+{
+    let base = xai_auth_base();
+    login_standard_oauth(
+        "xai",
+        format!("{base}/oauth2/device/code"),
+        format!("{base}/oauth2/token"),
+        XAI_CLIENT_ID,
+        &[
+            ("client_id", XAI_CLIENT_ID),
+            ("scope", XAI_SCOPE),
+            ("referrer", "mu"),
+        ],
+        on_device_code,
+    )
+    .await
+}
+
+pub async fn resolve_xai_endpoint() -> Result<EndpointConfig, CoreError> {
+    let (token, _) = get_or_refresh_oauth("xai", |refresh_token, _| async move {
+        let token_url = format!("{}/oauth2/token", xai_auth_base());
+        refresh_form_token("xai", &token_url, XAI_CLIENT_ID, refresh_token).await
     })
+    .await?;
+    Ok(oauth_endpoint("xai", xai_api_base(), WireKind::OpenaiResponses, token))
 }
 
 // ---------------------------------------------------------------------------
@@ -465,14 +356,7 @@ async fn mint_meta_api_key(
         .map_err(|e| CoreError::Network(format!("meta API key mint failed: {e}")))?;
 
     let status = resp.status();
-    let parsed: MetaMintResponse = resp.json().await.unwrap_or(MetaMintResponse {
-        api_key: None,
-        action_url: None,
-        error: None,
-        error_description: None,
-        detail: None,
-        message: None,
-    });
+    let parsed: MetaMintResponse = resp.json().await.unwrap_or_default();
 
     let detail = parsed
         .error_description
@@ -507,130 +391,75 @@ async fn mint_meta_api_key(
     Ok((api_key, now_unix_secs() + META_API_KEY_LIFETIME_SECS))
 }
 
-pub async fn login_meta<F>(mut on_device_code: F) -> Result<(), CoreError>
+pub async fn login_meta<F>(on_device_code: F) -> Result<(), CoreError>
 where
     F: FnMut(&str, &str),
 {
-    let client = http_client()?;
-    let auth_base = meta_auth_base();
-    let device_url = format!("{auth_base}/oidc/device/authorization/");
-    let token_url = format!("{auth_base}/oidc/device/token/");
-
-    let device = start_device_flow(&client, "meta", &device_url, &[("client_id", META_CLIENT_ID)])
-        .await?;
-
-    let raw_uri = device
-        .verification_uri_complete
-        .as_deref()
-        .unwrap_or(&device.verification_uri);
-    let uri = validate_verification_uri(raw_uri, "meta")?;
-    on_device_code(&uri, &device.user_code);
-
-    let tok = poll_device_token(&client, "meta", &token_url, META_CLIENT_ID, &device).await?;
+    let client = oauth_http_client()?;
+    let base = meta_auth_base();
+    let tok = run_device_code_flow(
+        &client,
+        "meta",
+        &format!("{base}/oidc/device/authorization/"),
+        &format!("{base}/oidc/device/token/"),
+        META_CLIENT_ID,
+        &[("client_id", META_CLIENT_ID)],
+        on_device_code,
+    )
+    .await?;
     let identity_token = tok
         .access_token
         .filter(|s| !s.is_empty())
         .ok_or_else(|| CoreError::Auth("meta token response missing access_token".to_string()))?;
-
     let (api_key, expires_at) = mint_meta_api_key(&client, &identity_token).await?;
-
-    AuthStore::update(|store| {
-        store.providers.insert(
-            "meta".to_string(),
-            AuthEntry::Oauth {
-                access_token: api_key,
-                refresh_token: identity_token,
-                expires_at,
-                account_id: None,
-            },
-        );
-        Ok(())
-    })
+    save_oauth_entry("meta", api_key, identity_token, expires_at)
 }
 
 pub async fn resolve_meta_endpoint() -> Result<EndpointConfig, CoreError> {
-    let token = get_or_refresh_oauth_token("meta", |identity_token| async move {
-        let client = http_client()?;
+    let (token, _) = get_or_refresh_oauth("meta", |identity_token, _| async move {
+        let client = oauth_http_client()?;
         let (api_key, expires_at) = mint_meta_api_key(&client, &identity_token).await?;
-        Ok((api_key, identity_token, expires_at))
+        Ok(RefreshedOauth {
+            access_token: api_key,
+            refresh_token: identity_token,
+            expires_at,
+            account_id: None,
+        })
     })
     .await?;
-
-    Ok(EndpointConfig {
-        provider_name: "meta".to_string(),
-        base_url: meta_api_base(),
-        wire: WireKind::OpenaiResponses,
-        bearer_token: Some(token),
-        extra_headers: Vec::new(),
-        is_openrouter: false,
-        reasoning_dialect: ReasoningDialect::Auto,
-    })
+    Ok(oauth_endpoint("meta", meta_api_base(), WireKind::OpenaiResponses, token))
 }
 
 // ---------------------------------------------------------------------------
 // Kimi Code (OAuth subscription alongside existing KIMI_API_KEY)
 // ---------------------------------------------------------------------------
 
-pub async fn login_kimi_oauth<F>(mut on_device_code: F) -> Result<(), CoreError>
+pub async fn login_kimi_oauth<F>(on_device_code: F) -> Result<(), CoreError>
 where
     F: FnMut(&str, &str),
 {
-    let client = http_client()?;
-    let auth_base = kimi_auth_base();
-    let device_url = format!("{auth_base}/api/oauth/device_authorization");
-    let token_url = format!("{auth_base}/api/oauth/token");
-
-    let device =
-        start_device_flow(&client, "kimi", &device_url, &[("client_id", KIMI_CLIENT_ID)]).await?;
-
-    let raw_uri = device
-        .verification_uri_complete
-        .as_deref()
-        .unwrap_or(&device.verification_uri);
-    let uri = validate_verification_uri(raw_uri, "kimi")?;
-    on_device_code(&uri, &device.user_code);
-
-    let tok = poll_device_token(&client, "kimi", &token_url, KIMI_CLIENT_ID, &device).await?;
-    let access_token = tok
-        .access_token
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| CoreError::Auth("kimi token response missing access_token".to_string()))?;
-    let refresh_token = tok
-        .refresh_token
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| CoreError::Auth("kimi token response missing refresh_token".to_string()))?;
-    let expires_at =
-        now_unix_secs() + tok.expires_in.filter(|&s| s > 0).unwrap_or(DEFAULT_EXPIRES_IN_SECS);
-
-    AuthStore::update(|store| {
-        store.providers.insert(
-            "kimi".to_string(),
-            AuthEntry::Oauth {
-                access_token,
-                refresh_token,
-                expires_at,
-                account_id: None,
-            },
-        );
-        Ok(())
-    })
+    let base = kimi_auth_base();
+    login_standard_oauth(
+        "kimi",
+        format!("{base}/api/oauth/device_authorization"),
+        format!("{base}/api/oauth/token"),
+        KIMI_CLIENT_ID,
+        &[("client_id", KIMI_CLIENT_ID)],
+        on_device_code,
+    )
+    .await
 }
 
 pub async fn resolve_kimi_oauth_endpoint() -> Result<EndpointConfig, CoreError> {
-    let token = get_or_refresh_oauth_token("kimi", |refresh_token| async move {
-        let client = http_client()?;
+    let (token, _) = get_or_refresh_oauth("kimi", |refresh_token, _| async move {
         let token_url = format!("{}/api/oauth/token", kimi_auth_base());
-        refresh_form_token(&client, "kimi", &token_url, KIMI_CLIENT_ID, &refresh_token).await
+        refresh_form_token("kimi", &token_url, KIMI_CLIENT_ID, refresh_token).await
     })
     .await?;
-
-    Ok(EndpointConfig {
-        provider_name: "kimi".to_string(),
-        base_url: kimi_oauth_api_base(),
-        wire: WireKind::OpenaiChatCompletions,
-        bearer_token: Some(token),
-        extra_headers: Vec::new(),
-        is_openrouter: false,
-        reasoning_dialect: ReasoningDialect::Auto,
-    })
+    Ok(oauth_endpoint(
+        "kimi",
+        kimi_oauth_api_base(),
+        WireKind::OpenaiChatCompletions,
+        token,
+    ))
 }

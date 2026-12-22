@@ -248,53 +248,56 @@ pub async fn list_models_with_options(
     type ModelFetchTask<'a> = Pin<Box<dyn Future<Output = (String, Vec<ModelInfo>, bool)> + 'a>>;
     let mut tasks: Vec<ModelFetchTask<'_>> = Vec::new();
 
+    macro_rules! push_model_task {
+        ($key:expr, $fetch:expr, $fallback:expr) => {{
+            let cache_key: String = $key;
+            if let Some(hit) = cached_or_fetch(&cache, &cache_key) {
+                tasks.push(Box::pin(async move { (cache_key, hit, false) }));
+            } else {
+                tasks.push(Box::pin(async move {
+                    match $fetch.await {
+                        Some(models) if !models.is_empty() => (cache_key, models, true),
+                        _ => (cache_key, $fallback, false),
+                    }
+                }));
+            }
+        }};
+    }
+
     if include("codex") && auth.providers.contains_key("codex") {
-        let key = "codex".to_string();
-        if let Some(hit) = cached_or_fetch(&cache, &key) {
-            tasks.push(Box::pin(async move { (key, hit, false) }));
-        } else {
-            let client_ref = &client;
-            tasks.push(Box::pin(async move {
-                let fetched = match resolve_codex_endpoint().await {
+        let client_ref = &client;
+        push_model_task!(
+            "codex".to_string(),
+            async move {
+                match resolve_codex_endpoint().await {
                     Ok(ep) => fetch_codex_models(client_ref, &ep).await.ok(),
                     Err(_) => None,
-                };
-                match fetched {
-                    Some(models) if !models.is_empty() => (key, models, true),
-                    _ => (key, static_codex_models(), false),
                 }
-            }));
-        }
+            },
+            static_codex_models()
+        );
     }
 
     if include("copilot") && auth.providers.contains_key("copilot") {
-        let key = "copilot".to_string();
-        if let Some(hit) = cached_or_fetch(&cache, &key) {
-            tasks.push(Box::pin(async move { (key, hit, false) }));
-        } else {
-            let client_ref = &client;
-            tasks.push(Box::pin(async move {
-                let fetched = match resolve_copilot_endpoint(None).await {
+        let client_ref = &client;
+        push_model_task!(
+            "copilot".to_string(),
+            async move {
+                match resolve_copilot_endpoint(None).await {
                     Ok(ep) => fetch_copilot_models(client_ref, &ep).await.ok(),
                     Err(_) => None,
-                };
-                match fetched {
-                    Some(models) if !models.is_empty() => (key, models, true),
-                    _ => (key, static_copilot_models(), false),
                 }
-            }));
-        }
+            },
+            static_copilot_models()
+        );
     }
 
     if include("xai") && auth.providers.contains_key("xai") {
-        let base = xai_api_base();
-        let key = format!("xai@{base}");
-        if let Some(hit) = cached_or_fetch(&cache, &key) {
-            tasks.push(Box::pin(async move { (key, hit, false) }));
-        } else {
-            let client_ref = &client;
-            tasks.push(Box::pin(async move {
-                let fetched = match resolve_xai_endpoint().await {
+        let client_ref = &client;
+        push_model_task!(
+            format!("xai@{}", xai_api_base()),
+            async move {
+                match resolve_xai_endpoint().await {
                     Ok(ep) => fetch_openai_models(
                         client_ref,
                         &ep.base_url,
@@ -304,24 +307,18 @@ pub async fn list_models_with_options(
                     .await
                     .ok(),
                     Err(_) => None,
-                };
-                match fetched {
-                    Some(models) if !models.is_empty() => (key, models, true),
-                    _ => (key, static_xai_models(), false),
                 }
-            }));
-        }
+            },
+            static_xai_models()
+        );
     }
 
     if include("meta") && auth.providers.contains_key("meta") {
-        let base = meta_api_base();
-        let key = format!("meta@{base}");
-        if let Some(hit) = cached_or_fetch(&cache, &key) {
-            tasks.push(Box::pin(async move { (key, hit, false) }));
-        } else {
-            let client_ref = &client;
-            tasks.push(Box::pin(async move {
-                let fetched = match resolve_meta_endpoint().await {
+        let client_ref = &client;
+        push_model_task!(
+            format!("meta@{}", meta_api_base()),
+            async move {
+                match resolve_meta_endpoint().await {
                     Ok(ep) => fetch_openai_models(
                         client_ref,
                         &ep.base_url,
@@ -331,13 +328,10 @@ pub async fn list_models_with_options(
                     .await
                     .ok(),
                     Err(_) => None,
-                };
-                match fetched {
-                    Some(models) if !models.is_empty() => (key, models, true),
-                    _ => (key, static_meta_models(), false),
                 }
-            }));
-        }
+            },
+            static_meta_models()
+        );
     }
 
     if include("openrouter") {
@@ -350,18 +344,16 @@ pub async fn list_models_with_options(
             let base = std::env::var("MU_OPENROUTER_BASE_URL")
                 .unwrap_or_else(|_| "https://openrouter.ai/api/v1".to_string());
             let cache_key = format!("openrouter@{base}");
-            if let Some(hit) = cached_or_fetch(&cache, &cache_key) {
-                tasks.push(Box::pin(async move { (cache_key, hit, false) }));
-            } else {
-                let client_ref = &client;
-                tasks.push(Box::pin(async move {
-                    let models = fetch_openai_models(client_ref, &base, Some(&api_key), "openrouter")
+            let client_ref = &client;
+            push_model_task!(
+                cache_key,
+                async move {
+                    fetch_openai_models(client_ref, &base, Some(&api_key), "openrouter")
                         .await
-                        .unwrap_or_default();
-                    let should_cache = !models.is_empty();
-                    (cache_key, models, should_cache)
-                }));
-            }
+                        .ok()
+                },
+                Vec::new()
+            );
         }
     }
 
@@ -374,21 +366,16 @@ pub async fn list_models_with_options(
         if let Some(api_key) = api_key {
             let base = format!("{}/v1", opencode_go_base_url());
             let cache_key = format!("opencode-go@{base}");
-            if let Some(hit) = cached_or_fetch(&cache, &cache_key) {
-                tasks.push(Box::pin(async move { (cache_key, hit, false) }));
-            } else {
-                let client_ref = &client;
-                tasks.push(Box::pin(async move {
-                    let fetched =
-                        fetch_openai_models(client_ref, &base, Some(&api_key), "opencode-go")
-                            .await
-                            .ok();
-                    match fetched {
-                        Some(models) if !models.is_empty() => (cache_key, models, true),
-                        _ => (cache_key, static_opencode_go_models(), false),
-                    }
-                }));
-            }
+            let client_ref = &client;
+            push_model_task!(
+                cache_key,
+                async move {
+                    fetch_openai_models(client_ref, &base, Some(&api_key), "opencode-go")
+                        .await
+                        .ok()
+                },
+                static_opencode_go_models()
+            );
         }
     }
 
@@ -402,14 +389,11 @@ pub async fn list_models_with_options(
                 Some(crate::auth::AuthEntry::Oauth { .. })
             )
         {
-            let base = kimi_oauth_api_base();
-            let cache_key = format!("kimi-oauth@{base}");
-            if let Some(hit) = cached_or_fetch(&cache, &cache_key) {
-                tasks.push(Box::pin(async move { (cache_key, hit, false) }));
-            } else {
-                let client_ref = &client;
-                tasks.push(Box::pin(async move {
-                    let fetched = match resolve_kimi_oauth_endpoint().await {
+            let client_ref = &client;
+            push_model_task!(
+                format!("kimi-oauth@{}", kimi_oauth_api_base()),
+                async move {
+                    match resolve_kimi_oauth_endpoint().await {
                         Ok(ep) => fetch_openai_models(
                             client_ref,
                             &ep.base_url,
@@ -419,61 +403,43 @@ pub async fn list_models_with_options(
                         .await
                         .ok(),
                         Err(_) => None,
-                    };
-                    match fetched {
-                        Some(models) if !models.is_empty() => (cache_key, models, true),
-                        _ => (cache_key, static_coding_plan_models("kimi"), false),
                     }
-                }));
-            }
+                },
+                static_coding_plan_models("kimi")
+            );
             continue;
         }
-        let has_key = auth.get_api_key(spec.name).is_some()
-            || std::env::var(spec.api_key_env)
+        let Some(api_key) = auth.get_api_key(spec.name).or_else(|| {
+            std::env::var(spec.api_key_env)
                 .ok()
-                .is_some_and(|s| !s.trim().is_empty());
-        if !has_key {
+                .filter(|s| !s.trim().is_empty())
+        }) else {
             continue;
-        }
+        };
         let base = std::env::var(spec.base_url_env)
             .ok()
             .filter(|s| !s.trim().is_empty())
             .unwrap_or_else(|| spec.default_base_url.to_string());
-        let api_key = auth.get_api_key(spec.name).or_else(|| {
-            std::env::var(spec.api_key_env)
-                .ok()
-                .filter(|s| !s.trim().is_empty())
-        });
-        let cache_key = format!("{}@{base}", spec.name);
-        if let Some(hit) = cached_or_fetch(&cache, &cache_key) {
-            tasks.push(Box::pin(async move { (cache_key, hit, false) }));
-        } else {
-            let client_ref = &client;
-            let provider_name = spec.name;
-            let wire = spec.wire;
-            tasks.push(Box::pin(async move {
-                let fetched = if wire == crate::provider::WireKind::OpenaiChatCompletions {
-                    fetch_openai_models(client_ref, &base, api_key.as_deref(), provider_name)
+        let client_ref = &client;
+        let provider_name = spec.name;
+        let wire = spec.wire;
+        push_model_task!(
+            format!("{provider_name}@{base}"),
+            async move {
+                if wire == crate::provider::WireKind::OpenaiChatCompletions {
+                    fetch_openai_models(client_ref, &base, Some(&api_key), provider_name)
                         .await
                         .ok()
                 } else {
                     None
-                };
-                match fetched {
-                    Some(models) if !models.is_empty() => (cache_key, models, true),
-                    _ => (cache_key, static_coding_plan_models(provider_name), false),
                 }
-            }));
-        }
+            },
+            static_coding_plan_models(provider_name)
+        );
     }
 
     for (name, p) in &config.providers {
         if !include(name) {
-            continue;
-        }
-        let cache_key = format!("custom:{name}@{}", p.base_url);
-        if let Some(hit) = cached_or_fetch(&cache, &cache_key) {
-            tasks.push(Box::pin(async move { (cache_key, hit, false) }));
             continue;
         }
         let key = auth.get_api_key(name).or_else(|| {
@@ -485,14 +451,15 @@ pub async fn list_models_with_options(
         let base_url = p.base_url.as_str();
         let provider_name = name.as_str();
         let client_ref = &client;
-        tasks.push(Box::pin(async move {
-            let models =
+        push_model_task!(
+            format!("custom:{name}@{}", p.base_url),
+            async move {
                 fetch_openai_models(client_ref, base_url, key.as_deref(), provider_name)
                     .await
-                    .unwrap_or_default();
-            let should_cache = !models.is_empty();
-            (cache_key, models, should_cache)
-        }));
+                    .ok()
+            },
+            Vec::new()
+        );
     }
 
     let mut out = Vec::new();

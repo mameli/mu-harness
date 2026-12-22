@@ -6,6 +6,7 @@ pub mod events;
 pub mod image;
 pub mod models;
 pub mod oauth_codex;
+mod oauth_common;
 pub mod oauth_copilot;
 pub mod oauth_subscriptions;
 pub mod paths;
@@ -32,13 +33,12 @@ pub use models::{
 pub use oauth_codex::{login_codex_headless, login_codex_pkce, resolve_codex_endpoint};
 pub use oauth_copilot::{login_copilot, resolve_copilot_endpoint};
 pub use oauth_subscriptions::{
-    kimi_oauth_api_base, login_kimi_oauth, login_meta, login_xai, meta_api_base,
-    resolve_kimi_oauth_endpoint, resolve_meta_endpoint, resolve_xai_endpoint, xai_api_base,
+    login_kimi_oauth, login_meta, login_xai, resolve_kimi_oauth_endpoint, resolve_meta_endpoint,
+    resolve_xai_endpoint,
 };
 pub use provider::{
-    BUILTIN_CODING_PLANS, BuiltinCodingPlanProvider, EndpointConfig, OPENCODE_GO_DEFAULT_BASE,
-    ReasoningDialect, WireKind, attach_opencode_session, find_builtin_coding_plan,
-    generate_opencode_session_id, opencode_go_base_url, opencode_go_wire_for_model,
+    BUILTIN_CODING_PLANS, BuiltinCodingPlanProvider, EndpointConfig, ReasoningDialect, WireKind,
+    attach_opencode_session, find_builtin_coding_plan, generate_opencode_session_id,
     resolve_builtin_coding_plan_endpoint, resolve_builtin_opencode_go_endpoint,
     resolve_builtin_openrouter_endpoint,
 };

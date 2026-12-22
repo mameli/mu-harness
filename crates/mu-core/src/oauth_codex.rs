@@ -1,5 +1,6 @@
 use crate::auth::{AuthEntry, AuthStore, now_unix_secs};
 use crate::error::CoreError;
+use crate::oauth_common::{RefreshedOauth, env_url, get_or_refresh_oauth, oauth_http_client};
 use crate::provider::{EndpointConfig, ReasoningDialect, WireKind};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -13,7 +14,6 @@ const CODEX_CLIENT_ID: &str = "app_EMoamEEZ73f0CkXaXp7hrann";
 const DEFAULT_CODEX_AUTH_BASE: &str = "https://auth.openai.com";
 const DEFAULT_CODEX_API_BASE: &str = "https://chatgpt.com/backend-api/codex";
 const DEFAULT_CALLBACK_PORT: u16 = 1455;
-const REFRESH_SAFETY_MARGIN_SECS: u64 = 60;
 
 #[derive(Debug, Deserialize)]
 struct OAuthTokenResponse {
@@ -29,17 +29,11 @@ fn default_expires_in() -> u64 {
 }
 
 fn codex_auth_base() -> String {
-    std::env::var("MU_CODEX_AUTH_URL")
-        .unwrap_or_else(|_| DEFAULT_CODEX_AUTH_BASE.to_string())
-        .trim_end_matches('/')
-        .to_string()
+    env_url("MU_CODEX_AUTH_URL", DEFAULT_CODEX_AUTH_BASE)
 }
 
 fn codex_api_base() -> String {
-    std::env::var("MU_CODEX_BASE_URL")
-        .unwrap_or_else(|_| DEFAULT_CODEX_API_BASE.to_string())
-        .trim_end_matches('/')
-        .to_string()
+    env_url("MU_CODEX_BASE_URL", DEFAULT_CODEX_API_BASE)
 }
 
 fn generate_random_b64url(bytes: usize) -> Result<String, CoreError> {
@@ -238,96 +232,47 @@ async fn exchange_codex_code(
 }
 
 pub async fn resolve_codex_endpoint() -> Result<EndpointConfig, CoreError> {
-    let store = AuthStore::load()?;
-    let now = now_unix_secs();
+    let (access_token, account_id) =
+        get_or_refresh_oauth("codex", |refresh_token, prev_account_id| async move {
+            let client = oauth_http_client()?;
+            let token_url = format!("{}/oauth/token", codex_auth_base());
+            let resp = client
+                .post(&token_url)
+                .form(&[
+                    ("grant_type", "refresh_token"),
+                    ("client_id", CODEX_CLIENT_ID),
+                    ("refresh_token", refresh_token.as_str()),
+                ])
+                .send()
+                .await
+                .map_err(|e| CoreError::Network(format!("codex token refresh failed: {e}")))?;
 
-    if let Some(AuthEntry::Oauth {
-        access_token,
-        expires_at,
-        account_id,
-        ..
-    }) = store.providers.get("codex")
-        && now + REFRESH_SAFETY_MARGIN_SECS < *expires_at
-    {
-        return Ok(build_codex_endpoint(
-            access_token.clone(),
-            account_id.clone(),
-        ));
-    }
+            if !resp.status().is_success() {
+                return Err(CoreError::Auth(format!(
+                    "codex token refresh rejected (HTTP {}); run `mu auth login codex`",
+                    resp.status().as_u16()
+                )));
+            }
 
-    // Double-checked file-locked refresh
-    let guard = AuthStore::acquire_lock()?;
-    let mut store = AuthStore::load()?;
-    let now = now_unix_secs();
+            let tok: OAuthTokenResponse = resp
+                .json()
+                .await
+                .map_err(|e| CoreError::Auth(format!("invalid codex refresh response: {e}")))?;
 
-    let (refresh_token, prev_account_id) = match store.providers.get("codex") {
-        Some(AuthEntry::Oauth {
-            access_token,
-            expires_at,
-            account_id,
-            ..
-        }) if now + REFRESH_SAFETY_MARGIN_SECS < *expires_at => {
-            return Ok(build_codex_endpoint(
-                access_token.clone(),
-                account_id.clone(),
-            ));
-        }
-        Some(AuthEntry::Oauth {
-            refresh_token,
-            account_id,
-            ..
-        }) => (refresh_token.clone(), account_id.clone()),
-        _ => {
-            return Err(CoreError::Auth(
-                "not signed in to codex (run `mu auth login codex`)".to_string(),
-            ));
-        }
-    };
+            let new_refresh = tok.refresh_token.unwrap_or(refresh_token);
+            let account_id = extract_chatgpt_account_id(&tok.access_token).or(prev_account_id);
+            let expires_at = now_unix_secs() + tok.expires_in;
 
-    let client = reqwest::Client::builder()
-        .build()
-        .map_err(|e| CoreError::Network(format!("failed to initialize HTTP client: {e}")))?;
+            Ok(RefreshedOauth {
+                access_token: tok.access_token,
+                refresh_token: new_refresh,
+                expires_at,
+                account_id,
+            })
+        })
+        .await?;
 
-    let token_url = format!("{}/oauth/token", codex_auth_base());
-    let resp = client
-        .post(&token_url)
-        .form(&[
-            ("grant_type", "refresh_token"),
-            ("client_id", CODEX_CLIENT_ID),
-            ("refresh_token", refresh_token.as_str()),
-        ])
-        .send()
-        .await
-        .map_err(|e| CoreError::Network(format!("codex token refresh failed: {e}")))?;
-
-    if !resp.status().is_success() {
-        return Err(CoreError::Auth(format!(
-            "codex token refresh rejected (HTTP {}); run `mu auth login codex`",
-            resp.status().as_u16()
-        )));
-    }
-
-    let tok: OAuthTokenResponse = resp
-        .json()
-        .await
-        .map_err(|e| CoreError::Auth(format!("invalid codex refresh response: {e}")))?;
-
-    let new_refresh = tok.refresh_token.unwrap_or(refresh_token);
-    let account_id = extract_chatgpt_account_id(&tok.access_token).or(prev_account_id);
-    let expires_at = now_unix_secs() + tok.expires_in;
-
-    store.providers.insert(
-        "codex".to_string(),
-        AuthEntry::Oauth {
-            access_token: tok.access_token.clone(),
-            refresh_token: new_refresh,
-            expires_at,
-            account_id: account_id.clone(),
-        },
-    );
-    store.save_locked(&guard)?;
-
-    Ok(build_codex_endpoint(tok.access_token, account_id))
+    Ok(build_codex_endpoint(access_token, account_id))
 }
 
 fn build_codex_endpoint(access_token: String, account_id: Option<String>) -> EndpointConfig {
