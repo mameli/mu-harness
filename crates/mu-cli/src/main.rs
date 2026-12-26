@@ -240,8 +240,7 @@ enum AuthCommands {
     },
 }
 
-#[tokio::main(flavor = "current_thread")]
-async fn main() -> ExitCode {
+fn main() -> ExitCode {
     let cli = match Cli::try_parse() {
         Ok(c) => c,
         Err(err) => {
@@ -255,8 +254,73 @@ async fn main() -> ExitCode {
         }
     };
 
+    // Handle pure synchronous auth subcommands without starting Tokio.
+    if let Some(Commands::Auth {
+        action: AuthCommands::Status { json },
+    }) = &cli.command
+    {
+        let res = (|| -> Result<(), CoreError> {
+            let store = AuthStore::load()?;
+            let statuses = store.status_list();
+            if *json {
+                let rendered = serde_json::to_string_pretty(&statuses)
+                    .map_err(|e| CoreError::Io(e.to_string()))?;
+                println!("{rendered}");
+            } else {
+                for st in statuses {
+                    let state = if st.signed_in {
+                        "signed-in"
+                    } else {
+                        "signed-out"
+                    };
+                    println!("{}: {state} ({})", st.provider, st.auth_type);
+                }
+            }
+            Ok(())
+        })();
+        return match res {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(err) => {
+                eprintln!("error: {err}");
+                ExitCode::from(err.exit_code() as u8)
+            }
+        };
+    }
+
+    if let Some(Commands::Auth {
+        action: AuthCommands::Logout { provider },
+    }) = &cli.command
+    {
+        let res = AuthStore::update(|store| Ok(store.remove(provider)));
+        return match res {
+            Ok(removed) => {
+                if removed {
+                    eprintln!("removed credentials for {provider}");
+                } else {
+                    eprintln!("no credentials stored for {provider}");
+                }
+                ExitCode::SUCCESS
+            }
+            Err(err) => {
+                eprintln!("error: {err}");
+                ExitCode::from(err.exit_code() as u8)
+            }
+        };
+    }
+
+    let rt = match tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(rt) => rt,
+        Err(err) => {
+            eprintln!("error: failed to initialize async runtime: {err}");
+            return ExitCode::from(1);
+        }
+    };
+
     let jsonl = cli.jsonl;
-    match run(cli).await {
+    match rt.block_on(run(cli)) {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
             if jsonl {

@@ -314,11 +314,9 @@ pub async fn resolve_copilot_endpoint(model: Option<&str>) -> Result<EndpointCon
         }
     };
 
-    let client = reqwest::Client::builder()
-        .build()
-        .map_err(|e| CoreError::Network(format!("failed to initialize HTTP client: {e}")))?;
+    let client = crate::provider::shared_http_client()?;
     let exchanged =
-        exchange_copilot_token(&client, &github_token, enterprise_domain.as_deref()).await?;
+        exchange_copilot_token(client, &github_token, enterprise_domain.as_deref()).await?;
     let api_base = derive_copilot_base_url(
         &exchanged.token,
         exchanged.endpoints.and_then(|e| e.api),

@@ -273,31 +273,16 @@ pub(crate) async fn stream_chat_completions(
                 };
             }
         };
-        buffer.extend_from_slice(&bytes);
-
-        let mut start = 0;
-        while let Some(rel_nl) = buffer[start..].iter().position(|&b| b == b'\n') {
-            let nl = start + rel_nl;
-            let raw_line = &buffer[start..nl];
-            start = nl + 1;
-
-            let line = std::str::from_utf8(raw_line)
-                .map_err(|e| {
-                    AttemptError::fatal(CoreError::Provider(format!(
-                        "invalid UTF-8 in SSE stream: {e}"
-                    )))
-                })?
-                .trim_end_matches('\r');
-
+        super::feed_sse_lines(&mut buffer, &bytes, |line| {
             if line.is_empty() || line.starts_with(':') {
-                continue;
+                return Ok(());
             }
             let Some(data) = line.strip_prefix("data:") else {
-                continue;
+                return Ok(());
             };
             let data = data.trim();
             if data == "[DONE]" {
-                continue;
+                return Ok(());
             }
 
             let parsed: Value = serde_json::from_str(data).map_err(|e| {
@@ -340,7 +325,7 @@ pub(crate) async fn stream_chat_completions(
                 .and_then(Value::as_array)
                 .and_then(|arr| arr.first())
             else {
-                continue;
+                return Ok(());
             };
 
             if let Some(fr) = choice.get("finish_reason").and_then(Value::as_str)
@@ -350,7 +335,7 @@ pub(crate) async fn stream_chat_completions(
             }
 
             let Some(delta) = choice.get("delta") else {
-                continue;
+                return Ok(());
             };
 
             if let Some(reasoning) = delta
@@ -395,10 +380,8 @@ pub(crate) async fn stream_chat_completions(
                     }
                 }
             }
-        }
-        if start > 0 {
-            buffer.drain(..start);
-        }
+            Ok(())
+        })?;
     }
 
     let mut tool_calls = Vec::with_capacity(pending_tools.len());

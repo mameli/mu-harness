@@ -36,11 +36,8 @@ pub(crate) fn env_url(var: &str, default: &str) -> String {
         .unwrap_or_else(|| default.to_string())
 }
 
-pub(crate) fn oauth_http_client() -> Result<reqwest::Client, CoreError> {
-    reqwest::Client::builder()
-        .timeout(Duration::from_secs(30))
-        .build()
-        .map_err(|e| CoreError::Network(format!("failed to initialize HTTP client: {e}")))
+pub(crate) fn oauth_http_client() -> Result<&'static reqwest::Client, CoreError> {
+    crate::provider::shared_http_client()
 }
 
 pub(crate) async fn poll_device_token(
@@ -67,7 +64,10 @@ pub(crate) async fn poll_device_token(
 
         tokio::time::sleep(Duration::from_millis(interval_ms)).await;
 
-        let mut req = client.post(token_url).header("Accept", "application/json");
+        let mut req = client
+            .post(token_url)
+            .timeout(Duration::from_secs(30))
+            .header("Accept", "application/json");
         if let Some(ua) = user_agent {
             req = req.header("User-Agent", ua);
         }

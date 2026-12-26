@@ -1,29 +1,14 @@
 use crate::error::CoreError;
 use crate::events::Event;
 use crate::image::{load_image_for_model, view_image_tool_definition};
-use crate::provider::{CompletionRequest, EndpointConfig, stream_completion};
+use crate::provider::{CompletionRequest, EndpointConfig, shared_http_client, stream_completion};
 use crate::sandbox::{SandboxMode, SandboxSession};
 use crate::shell::{bash_tool_definition, run_bash, run_bash_with_sandbox};
 use crate::types::{ImageAttachment, JsonSchemaFormat, Message, ReasoningLevel, Role, Usage};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
-
-const CONNECT_TIMEOUT_SECS: u64 = 15;
-
-fn shared_http_client() -> Result<&'static reqwest::Client, CoreError> {
-    static CLIENT: OnceLock<Result<reqwest::Client, String>> = OnceLock::new();
-    CLIENT
-        .get_or_init(|| {
-            reqwest::Client::builder()
-                .connect_timeout(Duration::from_secs(CONNECT_TIMEOUT_SECS))
-                .build()
-                .map_err(|e| format!("failed to initialize HTTP client: {e}"))
-        })
-        .as_ref()
-        .map_err(|e| CoreError::Network(e.clone()))
-}
 
 pub struct AgentOptions {
     pub endpoint: EndpointConfig,

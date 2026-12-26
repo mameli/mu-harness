@@ -281,10 +281,7 @@ pub async fn list_models_with_options(
         }
     };
 
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(5))
-        .build()
-        .map_err(|e| CoreError::Network(format!("failed to initialize HTTP client: {e}")))?;
+    let client = crate::provider::shared_http_client()?;
 
     let include = |name: &str| provider_filter.is_none_or(|f| f == name);
     type ModelFetchTask<'a> = Pin<Box<dyn Future<Output = (String, Vec<ModelInfo>, bool)> + 'a>>;
@@ -593,7 +590,9 @@ async fn fetch_openai_models(
     provider: &str,
 ) -> Result<Vec<ModelInfo>, CoreError> {
     let url = format!("{}/models", base_url.trim_end_matches('/'));
-    let mut req = client.get(&url);
+    let mut req = client
+        .get(&url)
+        .timeout(std::time::Duration::from_secs(5));
     if let Some(token) = bearer {
         req = req.bearer_auth(token);
     }
@@ -630,7 +629,9 @@ async fn fetch_codex_models(
         "{}/models?client_version=0.177.4",
         ep.base_url.trim_end_matches('/')
     );
-    let mut req = client.get(&url);
+    let mut req = client
+        .get(&url)
+        .timeout(std::time::Duration::from_secs(5));
     if let Some(token) = &ep.bearer_token {
         req = req.bearer_auth(token);
     }
@@ -667,7 +668,9 @@ async fn fetch_copilot_models(
     ep: &crate::provider::EndpointConfig,
 ) -> Result<Vec<ModelInfo>, CoreError> {
     let url = format!("{}/models", ep.base_url.trim_end_matches('/'));
-    let mut req = client.get(&url);
+    let mut req = client
+        .get(&url)
+        .timeout(std::time::Duration::from_secs(5));
     if let Some(token) = &ep.bearer_token {
         req = req.bearer_auth(token);
     }

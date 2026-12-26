@@ -1,27 +1,14 @@
 use crate::error::CoreError;
 use crate::provider::chat_completions::extract_error_message;
-use crate::provider::{AttemptError, EndpointConfig, is_retryable_status, parse_retry_after, retry_backoff};
+use crate::provider::{
+    AttemptError, EndpointConfig, is_retryable_status, parse_retry_after, retry_backoff,
+    shared_http_client,
+};
 use crate::types::ImageAttachment;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, HashSet};
-use std::sync::OnceLock;
 use std::time::Duration;
-
-const CONNECT_TIMEOUT_SECS: u64 = 15;
-
-fn shared_http_client() -> Result<&'static reqwest::Client, CoreError> {
-    static CLIENT: OnceLock<Result<reqwest::Client, String>> = OnceLock::new();
-    CLIENT
-        .get_or_init(|| {
-            reqwest::Client::builder()
-                .connect_timeout(Duration::from_secs(CONNECT_TIMEOUT_SECS))
-                .build()
-                .map_err(|e| format!("failed to initialize HTTP client: {e}"))
-        })
-        .as_ref()
-        .map_err(|e| CoreError::Network(e.clone()))
-}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DecisionOption {

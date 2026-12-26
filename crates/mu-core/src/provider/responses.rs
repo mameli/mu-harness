@@ -302,39 +302,24 @@ pub(crate) async fn stream_responses(
                 };
             }
         };
-        buffer.extend_from_slice(&bytes);
-
-        let mut start = 0;
-        while let Some(rel_nl) = buffer[start..].iter().position(|&b| b == b'\n') {
-            let nl = start + rel_nl;
-            let raw_line = &buffer[start..nl];
-            start = nl + 1;
-
-            let line = std::str::from_utf8(raw_line)
-                .map_err(|e| {
-                    AttemptError::fatal(CoreError::Provider(format!(
-                        "invalid UTF-8 in SSE stream: {e}"
-                    )))
-                })?
-                .trim_end_matches('\r');
-
+        super::feed_sse_lines(&mut buffer, &bytes, |line| {
             if line.is_empty() {
                 current_event = None;
-                continue;
+                return Ok(());
             }
             if line.starts_with(':') {
-                continue;
+                return Ok(());
             }
             if let Some(ev_name) = line.strip_prefix("event:") {
                 current_event = Some(ev_name.trim().to_string());
-                continue;
+                return Ok(());
             }
             let Some(data) = line.strip_prefix("data:") else {
-                continue;
+                return Ok(());
             };
             let data = data.trim();
             if data == "[DONE]" {
-                continue;
+                return Ok(());
             }
 
             let parsed: Value = serde_json::from_str(data).map_err(|e| {
@@ -507,10 +492,8 @@ pub(crate) async fn stream_responses(
                 }
                 _ => {}
             }
-        }
-        if start > 0 {
-            buffer.drain(..start);
-        }
+            Ok(())
+        })?;
     }
 
     let mut tool_calls = Vec::with_capacity(call_order.len());

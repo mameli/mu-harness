@@ -8,8 +8,73 @@ use crate::types::{
     JsonSchemaFormat, Message, ReasoningLevel, ToolCallData, ToolDefinition, Usage,
 };
 use serde::{Deserialize, Serialize};
+use std::sync::OnceLock;
 use std::time::Duration;
 use tokio::sync::mpsc;
+
+const CONNECT_TIMEOUT_SECS: u64 = 15;
+
+/// Process-wide HTTP client sharing TLS root store and HTTP/1.1+2 connection pool.
+pub(crate) fn shared_http_client() -> Result<&'static reqwest::Client, CoreError> {
+    static CLIENT: OnceLock<Result<reqwest::Client, String>> = OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            reqwest::Client::builder()
+                .connect_timeout(Duration::from_secs(CONNECT_TIMEOUT_SECS))
+                .build()
+                .map_err(|e| format!("failed to initialize HTTP client: {e}"))
+        })
+        .as_ref()
+        .map_err(|e| CoreError::Network(e.clone()))
+}
+
+/// Shared SSE line extractor with a zero-copy fast path when `buffer` is empty.
+pub(crate) fn feed_sse_lines<F>(
+    buffer: &mut Vec<u8>,
+    chunk: &[u8],
+    mut on_line: F,
+) -> Result<(), AttemptError>
+where
+    F: FnMut(&str) -> Result<(), AttemptError>,
+{
+    fn emit_line<F>(raw: &[u8], on_line: &mut F) -> Result<(), AttemptError>
+    where
+        F: FnMut(&str) -> Result<(), AttemptError>,
+    {
+        let trimmed = raw.strip_suffix(b"\r").unwrap_or(raw);
+        let line = std::str::from_utf8(trimmed).map_err(|e| {
+            AttemptError::fatal(CoreError::Provider(format!(
+                "invalid UTF-8 in SSE stream: {e}"
+            )))
+        })?;
+        on_line(line)
+    }
+
+    if buffer.is_empty() {
+        let mut start = 0;
+        while let Some(rel_nl) = chunk[start..].iter().position(|&b| b == b'\n') {
+            let nl = start + rel_nl;
+            emit_line(&chunk[start..nl], &mut on_line)?;
+            start = nl + 1;
+        }
+        if start < chunk.len() {
+            buffer.extend_from_slice(&chunk[start..]);
+        }
+        return Ok(());
+    }
+
+    buffer.extend_from_slice(chunk);
+    let mut start = 0;
+    while let Some(rel_nl) = buffer[start..].iter().position(|&b| b == b'\n') {
+        let nl = start + rel_nl;
+        emit_line(&buffer[start..nl], &mut on_line)?;
+        start = nl + 1;
+    }
+    if start > 0 {
+        buffer.drain(..start);
+    }
+    Ok(())
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]

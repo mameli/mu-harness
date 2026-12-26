@@ -179,9 +179,7 @@ async fn exchange_codex_code(
     verifier: &str,
     redirect_uri: &str,
 ) -> Result<(), CoreError> {
-    let client = reqwest::Client::builder()
-        .build()
-        .map_err(|e| CoreError::Network(format!("failed to initialize HTTP client: {e}")))?;
+    let client = crate::provider::shared_http_client()?;
 
     let token_url = format!("{}/oauth/token", codex_auth_base());
     let resp = client
